@@ -3,8 +3,9 @@ import { FC, ReactNode } from 'react';
 import { useStateExtend } from '@/hooks';
 import { open } from '@tauri-apps/plugin-shell';
 import { appDataDir, join } from '@tauri-apps/api/path';
-import { confirm, log_error } from '@/utils';
+import { confirm, log_error, LogOrErrorSet } from '@/utils';
 import { DB_NAME, reset_database, table } from '../modules/database';
+import { shopify_admin_api } from '../modules/shopify_admin_api';
 import { AmazonAction } from '../modules/core/amazon_action';
 import { amazon_choice_fn } from './AmazonChoice';
 import { config_editor_fn } from './ConfigEditor';
@@ -54,6 +55,10 @@ export const OtherActionButton: FC<{children: ReactNode, assign_skus: string[], 
                         key: 'reset_db',
                         label: '重置数据库',
                     },
+                    {
+                        key: 'check_low_price',
+                        label: '价格异常检查',
+                    },
                 ],
                 onClick: (e) => {
                     const handleClick = async () => {
@@ -86,6 +91,26 @@ export const OtherActionButton: FC<{children: ReactNode, assign_skus: string[], 
                             }
                             else if (key === 'open_config_editor') {
                                 await config_editor_fn();
+                            }
+                            else if (key === 'check_low_price') {
+                                const log = LogOrErrorSet.get_instance();
+                                log.push_log('开始在线查询 Shopify 产品价格...', { title: true, });
+                                const products = await shopify_admin_api.get_all_product_prices();
+                                log.push_log(`共查询到 ${products.length} 个活跃产品`);
+                                const low_products = products.filter(p => {
+                                    const price = parseFloat(p.price);
+                                    return !isNaN(price) && price > 0 && price < 5;
+                                });
+                                if (low_products.length === 0) {
+                                    log.push_log('✅ 所有产品价格正常，无低于 $5 的异常产品');
+                                }
+                                else {
+                                    log.push_log(`⚠️ 发现 ${low_products.length} 个产品价格低于 $5:`, { error: true, });
+                                    low_products.forEach(item => {
+                                        log.push_log(`  SKU: ${item.sku} | 价格: $${parseFloat(item.price).toFixed(2)} | 标题: ${item.title}`);
+                                    });
+                                }
+                                log.push_log(`价格检查完成，共 ${products.length} 个产品，${low_products.length} 个异常`, { is_fill_row: true, });
                             }
                         });
                         void setLoading(false);

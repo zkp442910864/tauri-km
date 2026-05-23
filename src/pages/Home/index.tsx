@@ -107,7 +107,7 @@ const HomeInline = () => {
             const start = performance.now();
             const skus = assign_skus_to_arr();
 
-            const engine = new SyncEngine(current_site, skus, { abort_on_error: true });
+            const engine = new SyncEngine(current_site, skus, { abort_on_error: false });
             const results = await engine.start();
 
             state.result = results;

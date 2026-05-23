@@ -47,6 +47,56 @@ class ShopifyAdminApi {
         return json.data!;
     }
 
+    /** 查询所有活跃产品的价格信息 */
+    async get_all_product_prices() {
+        const all_data: IData[] = [];
+        const each = async (last_cursor?: string) => {
+            const data = await this.get_data<TShopifyDataModel<'products'>>(gql(`
+                query($after: String) {
+                    products(first: 100, after: $after, query: "status:active") {
+                        edges {
+                            node {
+                                id
+                                title
+                                handle
+                                variants(first: 1) {
+                                    nodes {
+                                        id
+                                        sku
+                                        price
+                                    }
+                                }
+                            }
+                            cursor
+                        }
+                        pageInfo { hasNextPage }
+                    }
+                }
+            `), {
+                after: last_cursor,
+            });
+
+            await LogOrErrorSet.get_instance().capture_error(async () => {
+                data.data.products.edges?.forEach(item => {
+                    all_data.push(item.node!);
+                });
+                if (data.data.products.pageInfo.hasNextPage) {
+                    await each(data.data.products.edges?.at(-1)?.cursor);
+                }
+            }, data);
+        };
+
+        await each();
+
+        return all_data.map(item => ({
+            product_id: item.id!.replace(/^gid.*?(\d+)$/, '$1'),
+            title: item.title ?? '',
+            handle: item.handle ?? '',
+            sku: item.variants?.nodes?.[0]?.sku ?? '',
+            price: item.variants?.nodes?.[0]?.price ?? '',
+        }));
+    }
+
     /** 获取所有产品 */
     async get_all_product() {
         const all_data: IData[] = [];
@@ -856,6 +906,10 @@ class ShopifyAdminApi {
                 },
             ],
         });
+
+        if (!data || !data?.data || !data?.data?.productVariantsBulkUpdate) {
+            throw new Error('update_product_price 失败: 无响应数据');
+        }
 
         if (data.data.productVariantsBulkUpdate.userErrors?.length) {
             throw new Error(`update_product_price 失败: ${JSON.stringify(data.data.productVariantsBulkUpdate.userErrors)}`);
