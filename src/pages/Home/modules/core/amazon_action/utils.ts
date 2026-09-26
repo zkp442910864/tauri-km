@@ -34,43 +34,176 @@ export const get_choice = (dom: Document) => {
     return text.indexOf('choice') > -1;
 };
 
+/** 轮播图条目（仅保留取图所需字段，hiRes 可能为 null） */
+interface IBannerImgItem {
+    hiRes?: string | null;
+    large: string;
+    thumb?: string;
+}
+
 /**
- * 解析产品轮播图 —— 从 `#imageBlock+script` 中提取 ImageBlockATF 数据。
+ * 解码 JS 字符串字面量中的转义序列（如 \' \" \\ \n \uXXXX \xXX）。
+ * 用于还原 `parseJSON('...')` 参数中被 JS 转义的 JSON 文本。
+ */
+const decode_js_string_literal = (raw: string) => {
+    const escape_map: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0', };
+    return raw.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, (_match, esc: string) => {
+        if (esc[0] === 'u') return String.fromCharCode(parseInt(esc.slice(1), 16));
+        if (esc[0] === 'x') return String.fromCharCode(parseInt(esc.slice(1), 16));
+        return escape_map[esc] ?? esc;
+    });
+};
+
+/**
+ * 从 start（需指向引号）读取 JS 字符串字面量。
+ * @returns `{ value, end }`（value 为解码后内容，end 为闭合引号之后的下标）；格式非法返回 null
+ */
+const read_js_string_literal = (src: string, start: number) => {
+    const quote = src[start];
+    if (quote !== '\'' && quote !== '"') return null;
+    let raw = '';
+    for (let i = start + 1; i < src.length; i++) {
+        const ch = src[i];
+        if (ch === '\\') {
+            raw += ch + (src[i + 1] ?? '');
+            i++;
+            continue;
+        }
+        if (ch === quote) return { value: decode_js_string_literal(raw), end: i + 1, };
+        raw += ch;
+    }
+    return null;
+};
+
+/**
+ * 从 start（需指向 open 括号）提取配对括号的完整内容（含起止括号）。
+ * 自动跳过字符串字面量，避免字符串内的括号干扰计数。
+ */
+const extract_balanced = (src: string, start: number, open: string, close: string) => {
+    let depth = 0;
+    let quote = '';
+    for (let i = start; i < src.length; i++) {
+        const ch = src[i];
+        if (quote) {
+            if (ch === '\\') i++;
+            else if (ch === quote) quote = '';
+            continue;
+        }
+        if (ch === '\'' || ch === '"' || ch === '`') {
+            quote = ch;
+            continue;
+        }
+        if (ch === open) depth++;
+        else if (ch === close) {
+            depth--;
+            if (depth === 0) return src.substring(start, i + 1);
+        }
+    }
+    return '';
+};
+
+/** 将解析出的 colorImages 数据规整为图片 URL 列表（优先级 hiRes > large > thumb） */
+const to_banner_img_list = (parsed: unknown): string[] => {
+    const pick_arr = (val: unknown): IBannerImgItem[] => Array.isArray(val) ? val as IBannerImgItem[] : [];
+    // 数组直接使用；对象（按颜色变体分组的结构）取第一组
+    const arr = Array.isArray(parsed)
+        ? pick_arr(parsed)
+        : pick_arr(parsed && typeof parsed === 'object' ? Object.values(parsed as Record<string, unknown>)[0] : null);
+    return arr.map(ii => ii?.hiRes || ii?.large || ii?.thumb).filter((ii): ii is string => !!ii);
+};
+
+/**
+ * 从 JS 文本中解析 colorImages 图片列表，兼容多种脚本结构：
+ * 1. `'initial': A.$.parseJSON('[...]')` / `jQuery.parseJSON('...')`（新结构，JSON 为 JS 转义字符串）
+ * 2. `'initial': '[...]'`（JSON 字符串）
+ * 3. `'initial': [...]`（原始数组字面量）
+ * 4. 按颜色变体分组 `{ 'color name': [...] }`（无 initial 键时取第一组）
+ */
+const parse_color_images = (js_str: string): string[] => {
+    const color_match = /['"]colorImages['"]\s*:/.exec(js_str);
+    if (!color_match) return [];
+
+    // 定位 colorImages 的值对象，提取其完整文本
+    const box_start = js_str.indexOf('{', color_match.index + color_match[0].length);
+    const box = extract_balanced(js_str, box_start, '{', '}');
+    if (!box) return [];
+
+    const initial_match = /['"]initial['"]\s*:/.exec(box);
+    let value_str = '';
+    if (initial_match) {
+        value_str = box.slice(initial_match.index + initial_match[0].length).trimStart();
+    }
+    else {
+        // 分组结构：{ '颜色变体名': [ ... ] } —— 取第一组
+        const group_match = /['"][^'"]*['"]\s*:\s*\[/.exec(box);
+        if (!group_match) return [];
+        value_str = box.slice(group_match.index + group_match[0].length - 1).trimStart();
+    }
+
+    // 值表达式可能是 `xxx.parseJSON('...')` 调用、JSON 字符串或数组字面量
+    const call_match = /^(?:[A-Za-z_$][\w$]*\s*\.\s*)*[A-Za-z_$][\w$]*\s*\(\s*/.exec(value_str);
+    const expr_str = call_match ? value_str.slice(call_match[0].length).trimStart() : value_str;
+
+    let parsed: unknown = null;
+    if (expr_str[0] === '\'' || expr_str[0] === '"') {
+        // parseJSON('...') / 纯 JSON 字符串
+        const literal = read_js_string_literal(expr_str, 0);
+        if (!literal) return [];
+        parsed = JSON.parse(literal.value);
+    }
+    else if (expr_str[0] === '[' || expr_str[0] === '{') {
+        // 原始数组 / 对象字面量
+        const raw = extract_balanced(expr_str, 0, expr_str[0], expr_str[0] === '[' ? ']' : '}');
+        if (!raw) return [];
+        try {
+            parsed = JSON.parse(raw);
+        }
+        catch {
+            parsed = eval(`(${raw})`) as unknown;
+        }
+    }
+    else return [];
+
+    return to_banner_img_list(parsed);
+};
+
+/**
+ * 解析产品轮播图 —— 从 `#imageBlock+script`（ImageBlockATF）脚本中提取 colorImages 图片列表。
+ * 优先从脚本文本直接解析 colorImages（兼容 `A.$.parseJSON('...')` 新结构），
+ * 失败时兜底整体求值 `var data = {...}`（旧结构）。
  * 优先使用 hiRes 高清图，回退到 large 图。
  */
 export const get_banner_imgs = (dom: Document) => {
+    // 优先取 `#imageBlock+script`；选择器失效时兜底扫描所有 script 标签
+    let js_str = dom.querySelector('#imageBlock+script')?.textContent ?? '';
     try {
-        const js_str = dom.querySelector('#imageBlock+script')?.textContent ?? '';
-
-        // 使用正则定位 data 对象起始位置，兼容新旧两种脚本结构
-        const match = js_str.match(/var\s+data\s*=\s*\{/);
-        if (!match || match.index === undefined) throw new Error('Could not find data object');
-
-        const objectStart = match.index + match[0].length - 1; // '{' 的位置
-
-        // 通过花括号计数提取完整的 data 对象（处理嵌套花括号）
-        let depth = 0;
-        let objectEnd = -1;
-        for (let i = objectStart; i < js_str.length; i++) {
-            if (js_str[i] === '{') depth++;
-            if (js_str[i] === '}') {
-                depth--;
-                if (depth === 0) {
-                    objectEnd = i + 1;
-                    break;
-                }
-            }
+        if (!js_str.includes('colorImages')) {
+            js_str = [...dom.querySelectorAll('script'),]
+                .map(ii => ii.textContent ?? '')
+                .find(ii => ii.includes('colorImages')) ?? js_str;
         }
 
-        if (objectEnd === -1) throw new Error('Could not find end of data object');
+        // 新结构：直接从 JS 文本解析 colorImages
+        let imgs = parse_color_images(js_str);
 
-        const dataStr = js_str.substring(objectStart, objectEnd);
-        const data = eval(`(${dataStr})`) as {colorImages: {initial: {hiRes?: string, large: string}[]}};
+        // 旧结构兜底：整体求值 `var data = {...}` 后取 colorImages.initial
+        if (!imgs.length) {
+            const match = js_str.match(/var\s+data\s*=\s*\{/);
+            if (!match || match.index === undefined) throw new Error('Could not find data object');
 
-        return new IHtmlParseData('get_banner_imgs', data.colorImages.initial.map(ii => ii.hiRes || ii.large));
+            const objectStart = match.index + match[0].length - 1; // '{' 的位置
+            const dataStr = extract_balanced(js_str, objectStart, '{', '}');
+            if (!dataStr) throw new Error('Could not find end of data object');
+
+            const data = eval(`(${dataStr})`) as {colorImages: {initial: IBannerImgItem[]}};
+            imgs = to_banner_img_list(data?.colorImages?.initial);
+        }
+
+        if (!imgs.length) throw new Error('Could not find colorImages');
+        return new IHtmlParseData('get_banner_imgs', imgs);
     }
     catch (error) {
-        return new IHtmlParseData('get_banner_imgs', [], 'get_banner_imgs 解析失败', error);
+        return new IHtmlParseData('get_banner_imgs', js_str, 'get_banner_imgs 解析失败', error);
     }
 };
 

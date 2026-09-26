@@ -126,26 +126,27 @@ pub async fn task_find_amazon_sku(url: String) -> Result<String, String> {
         }
     };
 
-    let result = task::spawn_blocking(move || {
+    let result = task::spawn_blocking(move || -> Result<Vec<String>, String> {
         push_web_log(WebLog::new_title("获取亚马逊产品列表:").with_msg_arr(vec![&url]));
-        let tab = start_browser_amazon(&url).unwrap();
+        let (tab, _browser) = start_browser_amazon(&url)?;
 
-        each_more_data(&tab.0);
-        let arr = extract_sku(&tab.0);
+        each_more_data(&tab);
+        let arr = extract_sku(&tab);
 
         push_web_log(WebLog::new_default("完成").with_msg_arr(vec![&url]));
 
-        let _ = tab.0.close(true);
+        let _ = tab.close(true);
         if let Ok(val) = arr {
-            val
+            Ok(val)
         } else {
-            Vec::new()
+            Ok(Vec::new())
         }
     })
     .await;
 
     match result {
-        Ok(data) => Response::new_result(1, Some(data), None),
+        Ok(Ok(data)) => Response::new_result(1, Some(data), None),
+        Ok(Err(e)) => Response::<String>::new_result(0, None, Some(e)),
         Err(e) => {
             let msg = format!("异步任务失败: {}", e);
             Response::<String>::new_result(0, None, Some(msg))
@@ -199,7 +200,7 @@ pub async fn task_amazon_product_fetch_html(app: AppHandle, url: String) -> Resu
     };
 
     let is_check_page = |tab: &Arc<Tab>| {
-        let html = tab.get_content().unwrap();
+        let html = tab.get_content().unwrap_or_default();
         let flag = html.find("Sorry, we just need to make sure you're not a robot. For best results, please make sure your browser is accepting cookies.");
         // println!("Log::::{:?}", html);
         // println!("Log::::{:?}", flag);
@@ -229,10 +230,13 @@ pub async fn task_amazon_product_fetch_html(app: AppHandle, url: String) -> Resu
             sleep(Duration::from_secs(1));
 
             let mut flag = true;
-            while flag {
+            let mut wait_count = 0;
+            let max_wait_count = 30;
+            while flag && wait_count < max_wait_count {
+                wait_count = wait_count + 1;
                 let loading = tab.find_element("#cm-cr-dp-reviews-loading-wrapper");
                 if let Ok(loading_el) = loading {
-                    let str = loading_el.get_content().unwrap();
+                    let str = loading_el.get_content().unwrap_or_default();
                     // println!("html: {}", str);
                     if str.find("aok-hidden").is_some() {
                         flag = false;
@@ -249,9 +253,11 @@ pub async fn task_amazon_product_fetch_html(app: AppHandle, url: String) -> Resu
         let mut count = 0;
         let max_count = 10;
         loop {
-            let status = tab.evaluate("document.readyState", false).unwrap();
-            let val = status.value.unwrap();
-            if val == "complete" {
+            let val = tab
+                .evaluate("document.readyState", false)
+                .ok()
+                .and_then(|status| status.value);
+            if matches!(val, Some(ref v) if *v == "complete") {
                 return false;
             } else if count > max_count {
                 return true;
@@ -277,8 +283,8 @@ pub async fn task_amazon_product_fetch_html(app: AppHandle, url: String) -> Resu
         click_point(tab, "form button");
     };
 
-    let result = spawn_blocking(move || {
-        let (tab, browser) = start_browser_amazon(&url).unwrap();
+    let result = spawn_blocking(move || -> Result<String, String> {
+        let (tab, _browser) = start_browser_amazon(&url)?;
 
         let mut flag = true;
         let max_count = 3;
@@ -314,23 +320,26 @@ pub async fn task_amazon_product_fetch_html(app: AppHandle, url: String) -> Resu
         }
 
         let _ = toggle_reviews(&tab);
-        let html = tab.get_content().unwrap();
+        let html = tab
+            .get_content()
+            .map_err(|e| format!("获取页面内容失败: {}", e))?;
 
         page_screenshot(app, &tab, url, &html);
         let _ = tab.close(true);
 
-        html
+        Ok(html)
     })
     .await;
 
     match result {
-        Ok(data) => {
+        Ok(Ok(data)) => {
             if data != "" {
                 Response::new_result(1, Some(data), None)
             } else {
                 Response::<String>::new_result(0, None, Some(format!("需要验证页面")))
             }
         }
+        Ok(Err(e)) => Response::<String>::new_result(0, None, Some(e)),
         Err(e) => {
             let msg = format!("异步任务失败: {}", e);
             Response::<String>::new_result(0, None, Some(msg))

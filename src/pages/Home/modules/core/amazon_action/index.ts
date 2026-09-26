@@ -69,6 +69,7 @@ export class AmazonAction {
             return;
         }
 
+        // console.log('11111', JSON.stringify(this.assign_skus));
         if (this.assign_skus.length) {
             this.handle_assign_skus();
         }
@@ -76,6 +77,7 @@ export class AmazonAction {
             await this.fetch_all_sku(this.collection_urls.map(ii => `${this.current_domain!.domain}${ii}`));
         }
         await this.for_fetch_sku_detail(`${this.current_domain.domain}${this.product_url}`, this.site);
+        // console.log('222222', JSON.parse(JSON.stringify(this.sku_map)));
 
         this.thenFn?.({ sku_data: this.sku_data, sku_map: this.sku_map, });
         LogOrErrorSet.get_instance().push_log(`亚马逊数据处理结束 [站点: ${this.site.toUpperCase()}], 总条数${this.sku_data.length} \n ${LogOrErrorSet.get_instance().save_data(this.sku_data)}`, { title: true, });

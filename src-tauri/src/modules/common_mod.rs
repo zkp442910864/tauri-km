@@ -82,14 +82,61 @@ pub fn start_browser(url: &str) -> Result<(Arc<Tab>, &Browser), String> {
     })?;
 
     push_web_log(WebLog::new_default("打开页面"));
-    tab.navigate_to(url)
-        .and_then(|_| tab.wait_until_navigated())
-        .map_err(|e| {
-            push_web_log(WebLog::new_error("打开页面失败"));
-            format!("导航失败: {}", e)
-        })?;
+    navigate_and_wait(&tab, url, 2).map_err(|e| {
+        push_web_log(WebLog::new_error("打开页面失败"));
+        e
+    })?;
 
     Ok((tab, browser))
+}
+
+/// 导航到目标 URL 并等待页面加载完成（轮询 `document.readyState`）。
+///
+/// 规避 `wait_until_navigated` 在重型页面上抛出 "The event waited for never came" 的问题：
+/// 不再依赖一次性导航事件，而是轮询 `document.readyState` 直到 `complete`，
+/// 并在导航失败或加载超时后自动重试。
+///
+/// # 参数
+/// - `tab`: 浏览器 Tab 实例
+/// - `url`: 目标页面 URL
+/// - `max_retries`: 导航失败后的最大重试次数
+pub fn navigate_and_wait(tab: &Arc<Tab>, url: &str, max_retries: usize) -> Result<(), String> {
+    let mut last_err = "导航失败: 未知错误".to_string();
+
+    for attempt in 0..=max_retries {
+        if attempt > 0 {
+            push_web_log(WebLog::new_default(&format!(
+                "重试导航({}/{}): {}",
+                attempt, max_retries, url
+            )));
+            sleep(Duration::from_secs(2));
+        }
+
+        if let Err(e) = tab.navigate_to(url) {
+            last_err = format!("导航失败: {}", e);
+            continue;
+        }
+
+        // 轮询 document.readyState，最多等待 30 秒
+        let mut wait_count = 0;
+        loop {
+            let val = tab
+                .evaluate("document.readyState", false)
+                .ok()
+                .and_then(|status| status.value);
+            if matches!(val, Some(ref v) if *v == "complete") {
+                return Ok(());
+            }
+            if wait_count >= 15 {
+                last_err = format!("导航失败: 等待页面加载超时 ({})", url);
+                break;
+            }
+            wait_count += 1;
+            sleep(Duration::from_secs(2));
+        }
+    }
+
+    Err(last_err)
 }
 
 /// 为 Amazon 页面设置区域和语言 Cookie。
@@ -162,8 +209,7 @@ pub fn start_browser_amazon(url: &str) -> Result<(Arc<Tab>, &Browser), String> {
     })?;
 
     // 先导航到 amazon.com 以建立域名上下文，使 Cookie 可以设置
-    tab.navigate_to("https://www.amazon.com")
-        .and_then(|_| tab.wait_until_navigated())
+    navigate_and_wait(&tab, "https://www.amazon.com", 2)
         .map_err(|e| format!("导航到 Amazon 首页失败: {}", e))?;
 
     // 设置区域和语言 Cookie
@@ -172,12 +218,10 @@ pub fn start_browser_amazon(url: &str) -> Result<(Arc<Tab>, &Browser), String> {
 
     // 再导航到目标页面（Cookie 已生效）
     push_web_log(WebLog::new_default("打开目标页面"));
-    tab.navigate_to(url)
-        .and_then(|_| tab.wait_until_navigated())
-        .map_err(|e| {
-            push_web_log(WebLog::new_error("打开页面失败"));
-            format!("导航失败: {}", e)
-        })?;
+    navigate_and_wait(&tab, url, 2).map_err(|e| {
+        push_web_log(WebLog::new_error("打开页面失败"));
+        e
+    })?;
 
     Ok((tab, browser))
 }
