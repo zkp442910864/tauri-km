@@ -190,12 +190,14 @@ chrome.runtime.onMessage.addListener((message: {type: string, payload?: unknown}
     if (message.type === 'mail-insert-reply') {
         const payload = (message.payload ?? {}) as {
             html?: string;
+            expected_url?: string;
             auto_open?: boolean;
             auto_send?: boolean;
             selectors?: Record<string, string>;
         };
         const html = String(payload.html ?? '');
         void adapter.insert_reply_async(html, {
+            expected_url: payload.expected_url,
             auto_open: payload.auto_open ?? true,
             auto_send: payload.auto_send ?? false,
             selectors: payload.selectors ?? {},

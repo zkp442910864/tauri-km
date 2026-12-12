@@ -34,9 +34,35 @@ export interface MailAiConfig {
     json_mode: boolean;
 }
 
+export interface TencentDocsConfig {
+    client_id: string;
+    client_secret: string;
+    access_token: string;
+    open_id: string;
+    folder_id: string;
+}
+
+export interface TencentDocSyncRecord {
+    id: number;
+    date_key: string;
+    file_id: string;
+    file_name: string;
+    doc_url: string;
+    record_count: number;
+    exported_at: number;
+    last_imported_at: number | null;
+}
+
+export interface TencentDocsTestResult {
+    ok: boolean;
+    folder_id: string;
+    item_count: number;
+}
+
 export interface MailAssistantConfig {
     ai: MailAiConfig;
     bridge: { port: number };
+    tencent_docs: TencentDocsConfig;
     cft_path: string;
     system_senders: string[];
     selectors: Record<string, string>;
@@ -103,6 +129,7 @@ export interface MailBridgeContext {
 export type ReplyQueueStatus = 'pending' | 'draft' | 'ready' | 'sent' | 'failed';
 
 export interface CustomerMailReplyQueueItem {
+    mail_url?: string | null;
     id: number;
     record_id: number;
     account_id: string;

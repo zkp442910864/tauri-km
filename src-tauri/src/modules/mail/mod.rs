@@ -8,6 +8,7 @@ pub mod chrome;
 pub mod config;
 pub mod db;
 pub mod export;
+pub mod tencent_docs;
 pub mod types;
 
 use crate::modules::mail::types::{CustomerMailRecord, MailPromptKind};
@@ -139,7 +140,13 @@ pub async fn mail_queue_generate(
         let snapshots = db::query_snapshots(item.record_id, Some(&item.account_id))
             .await
             .unwrap_or_default();
-        let latest_snap = snapshots.first();
+        let latest_snap = match item.mail_url.as_deref() {
+            Some(url) => snapshots.iter().find(|snap| {
+                serde_json::from_str::<Value>(&snap.extracted_json).ok()
+                    .is_some_and(|data| data["mail_url"] == url)
+            }),
+            None => snapshots.first(),
+        };
         let history = db::query_records(
             Some(&item.account_id),
             Some(&item.customer_email),
@@ -274,4 +281,92 @@ pub async fn mail_bind_code(account_id: String) -> Result<String, String> {
 #[command]
 pub async fn mail_cft_prepare(app: AppHandle) -> Result<String, String> {
     chrome::prepare_cft(&app).await.map(|item| item.to_string_lossy().to_string())
+}
+
+#[command]
+pub async fn mail_tencent_docs_test() -> Result<types::TencentDocsTestResult, String> {
+    let cfg = config::get_config()?;
+    tencent_docs::test_connection(&cfg.tencent_docs).await
+}
+
+#[command(rename_all = "snake_case")]
+pub async fn mail_tencent_docs_folders(folder_id: String) -> Result<Vec<tencent_docs::DriveEntry>, String> {
+    tencent_docs::folders(&config::get_config()?.tencent_docs, &folder_id).await
+}
+
+#[command]
+pub async fn mail_tencent_docs_sync_list() -> Result<Vec<types::TencentDocSyncRecord>, String> {
+    db::list_tencent_doc_syncs().await
+}
+
+#[command(rename_all = "snake_case")]
+pub async fn mail_tencent_docs_export_day(
+    app: AppHandle,
+    date_key: String,
+    replace_file_id: Option<String>,
+    tz_offset_minutes: Option<i32>,
+) -> Result<types::TencentDocSyncRecord, String> {
+    static EXPORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = EXPORT.try_lock().map_err(|_| "正在导出，请稍后再试")?;
+    let normalized_date = date_key.trim().to_string();
+    let existing = db::get_tencent_doc_sync_by_date(&normalized_date).await?;
+    if existing.map(|item| item.file_id) != replace_file_id {
+        return Err("同步记录已变化，请刷新后重新确认".into());
+    }
+    let offset = tz_offset_minutes.unwrap_or(0);
+    let (start_ms, end_ms) = db::date_key_to_utc_range_ms(&normalized_date, offset)?;
+    let records = db::query_records(None, None, None, None, Some(start_ms), Some(end_ms)).await?;
+    if records.is_empty() {
+        return Err(format!("{} 当天暂无客户台账记录", normalized_date));
+    }
+    let record_count = records.len() as i64;
+    let record_ids: Vec<i64> = records.iter().map(|item| item.id).collect();
+    let snapshots = db::query_snapshots_for_records(&record_ids).await?;
+    let cfg = config::get_config()?;
+    let links = tencent_docs::ledger_links(&cfg.tencent_docs, &normalized_date).await?;
+    let bytes = tokio::task::spawn_blocking(move || export::build_linked_xlsx(&records, &snapshots, offset, &links))
+        .await
+        .map_err(|err| format!("生成当天 Excel 任务失败: {}", err))??;
+
+    let file_name = format!("客户台账_{}.xlsx", normalized_date);
+    let imported = tencent_docs::upload_and_import_xlsx(&cfg.tencent_docs, &file_name, &bytes).await?;
+    let saved = db::insert_tencent_doc_sync(
+        &app,
+        &normalized_date,
+        &imported.file_id,
+        &file_name,
+        &imported.doc_url,
+        record_count,
+        replace_file_id.as_deref(),
+    )
+    .await?;
+    if let Some(previous) = replace_file_id {
+        tencent_docs::archive_previous(&cfg.tencent_docs, &previous, &saved.file_id, &normalized_date)
+            .await.map_err(|err| format!("新台账已导出并关联，旧表归档未确认，请勿重复导出。{err}"))?;
+    }
+    Ok(saved)
+}
+
+#[command(rename_all = "snake_case")]
+pub async fn mail_tencent_docs_import_day(
+    app: AppHandle,
+    date_key: String,
+) -> Result<types::QueueImportResult, String> {
+    let normalized_date = date_key.trim().to_string();
+    let sync = db::get_tencent_doc_sync_by_date(&normalized_date)
+        .await?
+        .ok_or_else(|| format!("{} 尚未导出到腾讯文档", normalized_date))?;
+    let cfg = config::get_config()?;
+    let bytes = tencent_docs::export_xlsx_bytes(&cfg.tencent_docs, &sync.file_id).await?;
+    let parsed = tokio::task::spawn_blocking(move || export::parse_import_xlsx(&bytes))
+        .await
+        .map_err(|err| format!("解析腾讯文档导出 Excel 失败: {}", err))??;
+    let result = db::import_queue_rows(&app, parsed).await?;
+    let _ = db::mark_tencent_doc_imported(&app, &normalized_date).await?;
+    Ok(result)
+}
+
+#[command(rename_all = "snake_case")]
+pub async fn mail_tencent_docs_sync_delete(app: AppHandle, date_key: String) -> Result<(), String> {
+    db::delete_tencent_doc_sync(&app, date_key.trim()).await
 }

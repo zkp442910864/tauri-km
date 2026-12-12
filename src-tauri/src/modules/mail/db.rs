@@ -3,7 +3,7 @@ use super::export::ParsedImportXlsx;
 use super::types::{
     normalize_email, normalize_optional, validate_record, CustomerMailRecord,
     CustomerMailReplyQueueItem, CustomerMailSnapshot, MailFieldConflict, QueueImportResult,
-    QueueItemUpdateInput, UpsertInput, UpsertResult,
+    QueueItemUpdateInput, TencentDocSyncRecord, UpsertInput, UpsertResult,
 };
 use sqlx::{sqlite::SqlitePoolOptions, Row, SqlitePool};
 use std::sync::OnceLock;
@@ -110,6 +110,31 @@ pub fn init_db(app: &AppHandle) -> Result<(), String> {
             .execute(&pool)
             .await
             .map_err(|err| err.to_string())?;
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS mail_tencent_doc_sync (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date_key TEXT NOT NULL UNIQUE,
+                file_id TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                doc_url TEXT NOT NULL,
+                record_count INTEGER NOT NULL DEFAULT 0,
+                exported_at INTEGER NOT NULL,
+                last_imported_at INTEGER
+            )",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|err| err.to_string())?;
+        sqlx::query("CREATE INDEX IF NOT EXISTS idx_mail_tencent_doc_sync_date ON mail_tencent_doc_sync(date_key DESC)")
+            .execute(&pool)
+            .await
+            .map_err(|err| err.to_string())?;
+        let has_url: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('customer_mail_reply_queue') WHERE name='mail_url'")
+            .fetch_one(&pool).await.map_err(|err| err.to_string())?;
+        if has_url == 0 {
+            sqlx::query("ALTER TABLE customer_mail_reply_queue ADD COLUMN mail_url TEXT")
+                .execute(&pool).await.map_err(|err| err.to_string())?;
+        }
         Ok::<SqlitePool, String>(pool)
     })?;
     POOL.set(pool).map_err(|_| "客户台账重复初始化".to_string())?;
@@ -173,7 +198,9 @@ async fn save_snapshot_if_present(
     let subject = normalize_optional(input.snapshot_subject.as_deref())
         .or_else(|| record.source_subject.clone());
     let sender = normalize_optional(input.snapshot_sender.as_deref());
+    let mail_url = input.snapshot_url.as_deref().filter(|url| url.starts_with("https://qiye.aliyun.com/alimail/"));
     let extracted_json = serde_json::json!({
+        "mail_url": mail_url,
         "customer_email": record.customer_email,
         "customer_name": record.customer_name,
         "order_no": record.order_no,
@@ -184,7 +211,7 @@ async fn save_snapshot_if_present(
     })
     .to_string();
     let latest = sqlx::query(
-        "SELECT id, subject, body FROM customer_mail_snapshots WHERE record_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+        "SELECT id, subject, body, json_extract(extracted_json, '$.mail_url') AS mail_url FROM customer_mail_snapshots WHERE record_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
     )
     .bind(record.id)
     .fetch_optional(db)
@@ -194,7 +221,7 @@ async fn save_snapshot_if_present(
         let prev_id: i64 = row.get("id");
         let prev_subject: Option<String> = row.get("subject");
         let prev_body: String = row.get("body");
-        if prev_subject == subject && prev_body == body {
+        if prev_subject == subject && prev_body == body && row.get::<Option<String>, _>("mail_url").as_deref() == mail_url {
             sqlx::query("UPDATE customer_mail_snapshots SET sender = ?, extracted_json = ?, created_at = ? WHERE id = ?")
                 .bind(&sender)
                 .bind(&extracted_json)
@@ -591,6 +618,16 @@ async fn import_queue_rows_in_pool(db: &SqlitePool, parsed: ParsedImportXlsx) ->
             continue;
         };
 
+        let source = sqlx::query(
+            "SELECT json_extract(extracted_json, '$.mail_url') AS mail_url FROM customer_mail_snapshots
+             WHERE record_id = ? AND account_id = ? AND id = ?"
+        ).bind(record.id).bind(&record.account_id).bind(row.snapshot_id)
+            .fetch_optional(db).await.map_err(|err| err.to_string())?;
+        if row.snapshot_id.is_some() && source.is_none() {
+            unmatched.push(format!("第 {} 行快照不匹配", row.row_number));
+            continue;
+        }
+        let mail_url = source.and_then(|value| value.get::<Option<String>, _>("mail_url"));
         let existing = sqlx::query(
             "SELECT * FROM customer_mail_reply_queue WHERE record_id = ? AND status != 'sent' ORDER BY updated_at DESC LIMIT 1",
         )
@@ -602,7 +639,7 @@ async fn import_queue_rows_in_pool(db: &SqlitePool, parsed: ParsedImportXlsx) ->
         if let Some(existing_row) = existing {
             let queue_id: i64 = existing_row.get("id");
             sqlx::query(
-                "UPDATE customer_mail_reply_queue SET customer_email = ?, customer_name = ?, order_no = ?, source_subject = ?, summary = ?, suggested_action = ?, status = 'pending', error_message = NULL, updated_at = ? WHERE id = ?",
+                "UPDATE customer_mail_reply_queue SET customer_email = ?, customer_name = ?, order_no = ?, source_subject = ?, summary = ?, suggested_action = ?, mail_url = ?, status = 'pending', error_message = NULL, updated_at = ? WHERE id = ?",
             )
             .bind(&record.customer_email)
             .bind(&record.customer_name)
@@ -610,6 +647,7 @@ async fn import_queue_rows_in_pool(db: &SqlitePool, parsed: ParsedImportXlsx) ->
             .bind(&record.source_subject)
             .bind(&record.summary)
             .bind(&row.suggested_action)
+            .bind(&mail_url)
             .bind(now)
             .bind(queue_id)
             .execute(db)
@@ -621,7 +659,7 @@ async fn import_queue_rows_in_pool(db: &SqlitePool, parsed: ParsedImportXlsx) ->
             updated += 1;
         } else {
             let res = sqlx::query(
-                "INSERT INTO customer_mail_reply_queue (record_id, account_id, customer_email, customer_name, order_no, source_subject, summary, suggested_action, reply_text, reply_lang, reply_zh, status, error_message, created_at, updated_at, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 'en', '', 'pending', NULL, ?, ?, NULL)",
+                "INSERT INTO customer_mail_reply_queue (record_id, account_id, customer_email, customer_name, order_no, source_subject, summary, suggested_action, mail_url, reply_text, reply_lang, reply_zh, status, error_message, created_at, updated_at, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'en', '', 'pending', NULL, ?, ?, NULL)",
             )
             .bind(record.id)
             .bind(&record.account_id)
@@ -631,6 +669,7 @@ async fn import_queue_rows_in_pool(db: &SqlitePool, parsed: ParsedImportXlsx) ->
             .bind(&record.source_subject)
             .bind(&record.summary)
             .bind(&row.suggested_action)
+            .bind(&mail_url)
             .bind(now)
             .bind(now)
             .execute(db)
@@ -859,6 +898,7 @@ fn map_snapshot_row(row: &sqlx::sqlite::SqliteRow) -> CustomerMailSnapshot {
 
 fn map_queue_row(row: &sqlx::sqlite::SqliteRow) -> CustomerMailReplyQueueItem {
     CustomerMailReplyQueueItem {
+        mail_url: row.get("mail_url"),
         id: row.get("id"),
         record_id: row.get("record_id"),
         account_id: row.get("account_id"),
@@ -877,6 +917,160 @@ fn map_queue_row(row: &sqlx::sqlite::SqliteRow) -> CustomerMailReplyQueueItem {
         updated_at: row.get("updated_at"),
         sent_at: row.get("sent_at"),
     }
+}
+
+pub async fn list_tencent_doc_syncs() -> Result<Vec<TencentDocSyncRecord>, String> {
+    list_tencent_doc_syncs_in_pool(pool()?).await
+}
+
+async fn list_tencent_doc_syncs_in_pool(db: &SqlitePool) -> Result<Vec<TencentDocSyncRecord>, String> {
+    let rows = sqlx::query("SELECT * FROM mail_tencent_doc_sync ORDER BY date_key DESC")
+        .fetch_all(db)
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(rows.iter().map(map_tencent_sync_row).collect())
+}
+
+pub async fn get_tencent_doc_sync_by_date(date_key: &str) -> Result<Option<TencentDocSyncRecord>, String> {
+    get_tencent_doc_sync_by_date_in_pool(pool()?, date_key).await
+}
+
+async fn get_tencent_doc_sync_by_date_in_pool(
+    db: &SqlitePool,
+    date_key: &str,
+) -> Result<Option<TencentDocSyncRecord>, String> {
+    let row = sqlx::query("SELECT * FROM mail_tencent_doc_sync WHERE date_key = ? LIMIT 1")
+        .bind(date_key)
+        .fetch_optional(db)
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(row.as_ref().map(map_tencent_sync_row))
+}
+
+pub async fn insert_tencent_doc_sync(
+    app: &AppHandle,
+    date_key: &str,
+    file_id: &str,
+    file_name: &str,
+    doc_url: &str,
+    record_count: i64,
+    replace_file_id: Option<&str>,
+) -> Result<TencentDocSyncRecord, String> {
+    let record = insert_tencent_doc_sync_in_pool(pool()?, date_key, file_id, file_name, doc_url, record_count, replace_file_id).await?;
+    let _ = app.emit("mail://tencent-sync-changed", ());
+    Ok(record)
+}
+
+async fn insert_tencent_doc_sync_in_pool(
+    db: &SqlitePool,
+    date_key: &str,
+    file_id: &str,
+    file_name: &str,
+    doc_url: &str,
+    record_count: i64,
+    replace_file_id: Option<&str>,
+) -> Result<TencentDocSyncRecord, String> {
+    let now = now_ms();
+    let sql = if replace_file_id.is_some() {
+        "UPDATE mail_tencent_doc_sync SET file_id=?2, file_name=?3, doc_url=?4, record_count=?5,
+         exported_at=?6, last_imported_at=NULL WHERE date_key=?1 AND file_id=?7"
+    } else {
+        "INSERT INTO mail_tencent_doc_sync (date_key, file_id, file_name, doc_url, record_count, exported_at)
+         VALUES (?, ?, ?, ?, ?, ?)"
+    };
+    let mut query = sqlx::query(sql)
+    .bind(date_key)
+    .bind(file_id)
+    .bind(file_name)
+    .bind(doc_url)
+    .bind(record_count)
+    .bind(now);
+    if let Some(previous) = replace_file_id {
+        query = query.bind(previous);
+    }
+    let result = query.execute(db).await.map_err(|err| format!("保存腾讯文档同步记录失败: {}", err))?;
+    if result.rows_affected() != 1 {
+        return Err("新文档已生成，但同步记录已变化，请刷新并检查腾讯文档".into());
+    }
+    get_tencent_doc_sync_by_date_in_pool(db, date_key)
+        .await?
+        .ok_or_else(|| "读取新建同步记录失败".to_string())
+}
+
+pub async fn mark_tencent_doc_imported(app: &AppHandle, date_key: &str) -> Result<Option<TencentDocSyncRecord>, String> {
+    let updated = mark_tencent_doc_imported_in_pool(pool()?, date_key).await?;
+    let _ = app.emit("mail://tencent-sync-changed", ());
+    Ok(updated)
+}
+
+async fn mark_tencent_doc_imported_in_pool(
+    db: &SqlitePool,
+    date_key: &str,
+) -> Result<Option<TencentDocSyncRecord>, String> {
+    let now = now_ms();
+    sqlx::query("UPDATE mail_tencent_doc_sync SET last_imported_at = ? WHERE date_key = ?")
+        .bind(now)
+        .bind(date_key)
+        .execute(db)
+        .await
+        .map_err(|err| err.to_string())?;
+    get_tencent_doc_sync_by_date_in_pool(db, date_key).await
+}
+
+pub async fn delete_tencent_doc_sync(app: &AppHandle, date_key: &str) -> Result<(), String> {
+    delete_tencent_doc_sync_in_pool(pool()?, date_key).await?;
+    let _ = app.emit("mail://tencent-sync-changed", ());
+    Ok(())
+}
+
+async fn delete_tencent_doc_sync_in_pool(db: &SqlitePool, date_key: &str) -> Result<(), String> {
+    sqlx::query("DELETE FROM mail_tencent_doc_sync WHERE date_key = ?")
+        .bind(date_key)
+        .execute(db)
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn map_tencent_sync_row(row: &sqlx::sqlite::SqliteRow) -> TencentDocSyncRecord {
+    TencentDocSyncRecord {
+        id: row.get("id"),
+        date_key: row.get("date_key"),
+        file_id: row.get("file_id"),
+        file_name: row.get("file_name"),
+        doc_url: row.get("doc_url"),
+        record_count: row.get("record_count"),
+        exported_at: row.get("exported_at"),
+        last_imported_at: row.get("last_imported_at"),
+    }
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let adjusted_year = if month <= 2 { year - 1 } else { year };
+    let era = if adjusted_year >= 0 { adjusted_year } else { adjusted_year - 399 } / 400;
+    let yoe = adjusted_year - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub fn date_key_to_utc_range_ms(date_key: &str, tz_offset_minutes: i32) -> Result<(i64, i64), String> {
+    let trimmed = date_key.trim();
+    let parts: Vec<&str> = trimmed.split('-').collect();
+    if parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+        return Err("日期格式应为 YYYY-MM-DD".to_string());
+    }
+    let year: i64 = parts[0].parse().map_err(|_| "日期年份无效".to_string())?;
+    let month: i64 = parts[1].parse().map_err(|_| "日期月份无效".to_string())?;
+    let day: i64 = parts[2].parse().map_err(|_| "日期日份无效".to_string())?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err("日期超出有效范围".to_string());
+    }
+    let days = days_from_civil(year, month, day);
+    let offset_ms = (tz_offset_minutes as i64) * 60_000;
+    let start_ms = days * 86_400_000 - offset_ms;
+    let end_ms = start_ms + 86_400_000 - 1;
+    Ok((start_ms, end_ms))
 }
 
 #[cfg(test)]
@@ -916,6 +1110,7 @@ mod tests {
                 created_at INTEGER NOT NULL
             )",
             "CREATE TABLE customer_mail_reply_queue (
+                mail_url TEXT,
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 record_id INTEGER NOT NULL,
                 account_id TEXT NOT NULL,
@@ -933,6 +1128,16 @@ mod tests {
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 sent_at INTEGER
+            )",
+            "CREATE TABLE mail_tencent_doc_sync (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date_key TEXT NOT NULL UNIQUE,
+                file_id TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                doc_url TEXT NOT NULL,
+                record_count INTEGER NOT NULL DEFAULT 0,
+                exported_at INTEGER NOT NULL,
+                last_imported_at INTEGER
             )",
         ] {
             sqlx::query(sql).execute(&pool).await.expect("create table");
@@ -1131,13 +1336,26 @@ mod tests {
         let upserted = upsert_in_pool(&pool, "acc", UpsertInput {
             customer_email: "buyer@example.com".into(),
             summary: "键盘故障请求换货".into(),
+            snapshot_url: Some("https://qiye.aliyun.com/alimail/entries/v5.1/search?locateMailId=test".into()),
+            snapshot_body: Some("test message".into()),
             order_no: Some("111-2222222-3333333".into()),
             ..Default::default()
         }).await.expect("upsert");
 
+        let original = query_snapshots_in_pool(&pool, upserted.record.id, Some("acc")).await.unwrap();
+        upsert_in_pool(&pool, "acc", UpsertInput {
+            customer_email: "buyer@example.com".into(),
+            order_no: Some("111-2222222-3333333".into()),
+            summary: "同一订单的第二封信".into(),
+            snapshot_body: Some("test message".into()),
+            snapshot_url: Some("https://qiye.aliyun.com/alimail/entries/v5.1/search?locateMailId=second".into()),
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(query_snapshots_in_pool(&pool, upserted.record.id, Some("acc")).await.unwrap().len(), 2);
         let parsed = ParsedImportXlsx {
             rows: vec![
                 super::super::export::ImportedActionRow {
+                    snapshot_id: Some(original[0].id),
                     row_number: 2,
                     record_id: Some(upserted.record.id),
                     customer_email: "buyer@example.com".into(),
@@ -1145,6 +1363,7 @@ mod tests {
                     suggested_action: "安排补发新键盘".into(),
                 },
                 super::super::export::ImportedActionRow {
+                    snapshot_id: None,
                     row_number: 3,
                     record_id: Some(9999),
                     customer_email: "missing@example.com".into(),
@@ -1160,6 +1379,7 @@ mod tests {
         assert_eq!(first.skipped_empty_action, 2);
         assert_eq!(first.unmatched.len(), 1);
 
+        assert!(first.items[0].mail_url.as_deref().unwrap().ends_with("locateMailId=test"));
         let queue_id = first.items[0].id;
         let updated_item = update_queue_item_in_pool(&pool, Some("acc"), QueueItemUpdateInput {
             id: queue_id,
@@ -1179,6 +1399,75 @@ mod tests {
         }).await.expect("mark sent");
         assert_eq!(sent_item.status, "sent");
         assert!(sent_item.sent_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn tencent_doc_sync_enforces_daily_unique_and_updates_import_time() {
+        let pool = test_pool().await;
+        let created = insert_tencent_doc_sync_in_pool(
+            &pool,
+            "2026-12-12",
+            "300000000$abc",
+            "客户台账_2026-12-12.xlsx",
+            "https://docs.qq.com/sheet/test",
+            5,
+            None,
+        )
+        .await
+        .expect("insert sync");
+        assert_eq!(created.date_key, "2026-12-12");
+        assert_eq!(created.record_count, 5);
+        assert!(created.last_imported_at.is_none());
+
+        let dup = insert_tencent_doc_sync_in_pool(
+            &pool,
+            "2026-12-12",
+            "300000000$def",
+            "客户台账_2026-12-12.xlsx",
+            "https://docs.qq.com/sheet/test2",
+            6,
+            None,
+        )
+        .await;
+        assert!(dup.is_err());
+
+        let marked = mark_tencent_doc_imported_in_pool(&pool, "2026-12-12")
+            .await
+            .expect("mark")
+            .expect("exists");
+        assert!(marked.last_imported_at.is_some());
+        for previous in ["stale", "300000000$abc"] {
+            let saved = insert_tencent_doc_sync_in_pool(
+                &pool, "2026-12-12", "new", "new.xlsx", "https://docs.qq.com/sheet/new", 6, Some(previous),
+            ).await;
+            if previous == "stale" {
+                assert!(saved.is_err());
+            } else {
+                let saved = saved.unwrap();
+                assert_eq!(saved.id, created.id);
+                assert_eq!(saved.file_id, "new");
+                assert!(saved.last_imported_at.is_none());
+            }
+        }
+
+        let listed = list_tencent_doc_syncs_in_pool(&pool).await.expect("list");
+        assert_eq!(listed.len(), 1);
+
+        delete_tencent_doc_sync_in_pool(&pool, "2026-12-12").await.expect("delete");
+        assert!(get_tencent_doc_sync_by_date_in_pool(&pool, "2026-12-12").await.expect("get").is_none());
+    }
+
+    #[test]
+    fn converts_date_key_to_local_utc_ms_range() {
+        let (start, end) = date_key_to_utc_range_ms("1970-01-01", 0).expect("utc epoch");
+        assert_eq!(start, 0);
+        assert_eq!(end, 86_399_999);
+
+        let (start_cn, end_cn) = date_key_to_utc_range_ms("1970-01-01", 480).expect("utc+8");
+        assert_eq!(start_cn, -28_800_000);
+        assert_eq!(end_cn, 57_599_999);
+
+        assert!(date_key_to_utc_range_ms("2026/12/12", 480).is_err());
     }
 
     async fn rows(pool: &SqlitePool) -> Vec<CustomerMailRecord> {

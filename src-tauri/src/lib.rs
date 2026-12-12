@@ -113,6 +113,12 @@ pub fn run() {
             modules::mail::mail_browser_launch,
             modules::mail::mail_bind_code,
             modules::mail::mail_cft_prepare,
+            modules::mail::mail_tencent_docs_test,
+            modules::mail::mail_tencent_docs_folders,
+            modules::mail::mail_tencent_docs_sync_list,
+            modules::mail::mail_tencent_docs_export_day,
+            modules::mail::mail_tencent_docs_import_day,
+            modules::mail::mail_tencent_docs_sync_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

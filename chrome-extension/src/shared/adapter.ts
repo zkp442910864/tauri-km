@@ -1,6 +1,7 @@
 import { DEFAULT_SYSTEM_SENDERS } from '@shared/mail/constants';
 
 export interface MailContext {
+    mail_url?: string;
     subject: string;
     sender: string;
     customer_email: string;
@@ -12,6 +13,7 @@ export interface MailContext {
 }
 
 export interface InsertReplyOptions {
+    expected_url?: string;
     auto_open?: boolean;
     auto_send?: boolean;
     selectors?: Record<string, string>;
@@ -86,6 +88,7 @@ const read_element_text = (element: Element): string => {
 
 const pick_text = (selector: string) => {
     for (const element of Array.from(document.querySelectorAll(selector))) {
+        if (element instanceof HTMLElement && !is_visible(element)) continue;
         const text = read_element_text(element);
         if (text) {
             return text;
@@ -96,6 +99,7 @@ const pick_text = (selector: string) => {
 
 const pick_sender_text = (selector: string) => {
     for (const element of Array.from(document.querySelectorAll(selector))) {
+        if (element instanceof HTMLElement && !is_visible(element)) continue;
         if (element.matches('[data-testid="mail-detail-card-v2-header"]')) {
             const recipient_area = element.querySelector('[data-testid="mail-recipient-summary-v2-area"], [data-testid="mail-recipient-summary-v2"]');
             const pieces: string[] = [];
@@ -144,6 +148,7 @@ const pick_body_labeled_email = (body: string, excluded: string[]) => {
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 const is_visible = (element: HTMLElement): boolean => {
+    if (element.checkVisibility && !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, })) return false;
     const style = window.getComputedStyle(element);
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
         return false;
@@ -290,9 +295,13 @@ const find_mail_list_items = (): HTMLElement[] => {
     return Array.from(new Set(list));
 };
 
-const current_mail_id_from_url = (): string => {
+export const mail_id_from_url = (address: string): string => {
     try {
-        const last = location.pathname.split('/').filter(Boolean).pop() ?? '';
+        const url = new URL(address);
+        if (url.origin !== 'https://qiye.aliyun.com' || !url.pathname.startsWith('/alimail/entries/') || url.username || url.password) return '';
+        const selected = url.searchParams.get('locateMailId');
+        if (selected) return selected;
+        const last = url.pathname.split('/').filter(Boolean).pop() ?? '';
         if (!last || last.length < 12) return '';
         const normalized = last.replace(/-/g, '+').replace(/_/g, '/');
         const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
@@ -302,6 +311,23 @@ const current_mail_id_from_url = (): string => {
     catch {
         return '';
     }
+};
+
+const current_mail_id_from_url = () => mail_id_from_url(location.href);
+
+const active_mail_url = () => {
+    const id = current_mail_id_from_url();
+    if (!id) return undefined;
+    const selected = find_mail_list_items().filter((row) =>
+        row.getAttribute('aria-current') === 'true' || row.getAttribute('aria-selected') === 'true'
+    );
+    if (selected.length && !selected.some((row) => row.dataset.mailId === id)) return undefined;
+    const url = new URL(location.href);
+    for (const key of Array.from(url.searchParams.keys())) {
+        if (!['keyword', 'locateMailId', 'usedFilterKeys',].includes(key)) url.searchParams.delete(key);
+    }
+    url.hash = '';
+    return url.href;
 };
 
 const find_active_mail_index = (items: HTMLElement[]): number => {
@@ -324,11 +350,7 @@ const find_active_mail_index = (items: HTMLElement[]): number => {
 };
 
 const set_native_input_value = (input: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    if (setter) {
-        setter.call(input, value);
-    }
-    else {
+    if (!Reflect.set(HTMLInputElement.prototype, 'value', value, input)) {
         input.value = value;
     }
     input.dispatchEvent(new Event('input', { bubbles: true, }));
@@ -383,13 +405,14 @@ const find_search_submit_button = (input: HTMLInputElement, selector: string): H
 
 const score_mail_item = (item: HTMLElement, options: LocateMailOptions): number => {
     const text = (item.innerText || item.textContent || '').toLowerCase();
+    if (/\[已发送\]|\[已删除\]|\[草稿\]/.test(text)) return -1;
     let score = 0;
     const order_no = (options.order_no ?? '').trim().toLowerCase();
     if (order_no.length >= 5 && text.includes(order_no)) {
         score += 50;
     }
     const email = options.customer_email.trim().toLowerCase();
-    if (email && text.includes(email)) {
+    if (email && extract_emails(text).includes(email)) {
         score += 30;
     }
     const name = (options.customer_name ?? '').trim().toLowerCase();
@@ -450,10 +473,10 @@ export class AliyunMailAdapter implements MailSiteAdapter {
         const sender_text = pick_sender_text(selectors.sender);
         const picked_body = pick_text(selectors.body);
         const body_detected = Boolean(picked_body);
-        const body = picked_body || document.body.innerText;
+        const body = picked_body;
         const recipient = pick_text(selectors.recipient);
         const system = system_senders.length ? system_senders : DEFAULT_SYSTEM_SENDERS;
-        const excluded = [...system, account_email];
+        const excluded = [...system, account_email,];
         const all_text = `${subject}\n${sender_text}\n${body}`;
         const sender_email = pick_email(sender_text);
         const sender_is_system = system.some((item) => item && sender_text.toLowerCase().includes(item.toLowerCase()));
@@ -468,6 +491,7 @@ export class AliyunMailAdapter implements MailSiteAdapter {
         const recipient_is_system = sender_is_system
             || system.some((item) => item && recipient.toLowerCase().includes(item.toLowerCase()));
         return {
+            mail_url: body_detected ? active_mail_url() : undefined,
             subject,
             sender: sender_text,
             customer_email,
@@ -489,6 +513,10 @@ export class AliyunMailAdapter implements MailSiteAdapter {
 
     async insert_reply_async(html: string, options?: InsertReplyOptions): Promise<InsertReplyResult> {
         const selectors = { ...default_selectors, ...(options?.selectors ?? {}), };
+        const changed = () => Boolean(options?.expected_url && (!active_mail_url()
+            || current_mail_id_from_url() !== mail_id_from_url(options.expected_url)));
+        const mismatch = { ok: false, opened_reply: false, sent: false, error: '原信已切换，操作已取消', };
+        if (changed()) return mismatch;
         let opened_reply = false;
         let editor = find_reply_editor(selectors);
         if (!editor && options?.auto_open !== false) {
@@ -514,6 +542,7 @@ export class AliyunMailAdapter implements MailSiteAdapter {
                 error: opened_reply ? '已点击回复但未检测到编辑框' : '未找到打开的回复框或回复按钮',
             };
         }
+        if (changed()) return mismatch;
         const inserted = insert_into_editor(editor, html);
         if (!inserted) {
             return {
@@ -525,6 +554,7 @@ export class AliyunMailAdapter implements MailSiteAdapter {
         }
         if (options?.auto_send) {
             await sleep(250);
+            if (changed()) return mismatch;
             const send_button = find_send_button(editor, selectors);
             if (!send_button) {
                 return {
@@ -581,6 +611,27 @@ export class AliyunMailAdapter implements MailSiteAdapter {
             return { ok: true, already_open: true, mail_id: current_mail_id_from_url(), };
         }
 
+        const open_match = async (items: HTMLElement[]): Promise<LocateMailResult> => {
+            const best = pick_best_mail_item(items, options);
+            if (best.score <= 0) return { ok: false, error: '未找到匹配的收件邮件', };
+            const mail_id = await open_mail_list_item(best.item, selectors);
+            for (let attempt = 0; attempt < 12; attempt++) {
+                const opened = this.read_context(selectors, options.system_senders ?? [], options.keywords ?? [], options.account_email ?? '');
+                if (opened.body_detected && opened.customer_email.trim().toLowerCase() === query.toLowerCase()) {
+                    return { ok: true, mail_id, matched_count: items.length, };
+                }
+                await sleep(150);
+            }
+            return { ok: false, error: '已找到搜索结果，但未能确认正文和客户邮箱，请手动打开对应来信', };
+        };
+        const highlighted = (items: HTMLElement[]) => items.filter((item) =>
+            Array.from(item.querySelectorAll('mark.highlight')).some((mark) =>
+                mark.textContent?.trim().toLowerCase() === query.toLowerCase()
+            )
+        );
+        const visible_matches = highlighted(find_mail_list_items());
+        if (visible_matches.length) return open_match(visible_matches);
+
         let search_input = find_search_input(selectors.search_input);
         if (!search_input) {
             const trigger = find_search_trigger();
@@ -596,8 +647,7 @@ export class AliyunMailAdapter implements MailSiteAdapter {
             if (existing_items.length > 0) {
                 const best = pick_best_mail_item(existing_items, options);
                 if (best.score > 0) {
-                    const mail_id = await open_mail_list_item(best.item, selectors);
-                    return { ok: true, mail_id, matched_count: 1, };
+                    return open_match(existing_items);
                 }
             }
             return { ok: false, error: '未找到阿里邮箱搜索框，请确认当前在邮箱主界面', };
@@ -636,12 +686,12 @@ export class AliyunMailAdapter implements MailSiteAdapter {
             const items = find_mail_list_items();
             const next_ids = items.map((el) => el.getAttribute('data-mail-id') ?? '').join(',');
             const changed = next_ids !== prev_ids || location.href !== prev_url;
-            if (items.length > 0 && (changed || already_searched)) {
+            const matches = highlighted(items);
+            if (matches.length) return open_match(matches);
+            if (items.length > 0 && (changed || already_searched) && items.some((item) => score_mail_item(item, options) > 0)) {
                 await sleep(180);
                 matched_items = find_mail_list_items();
-                if (matched_items.length === 0) {
-                    matched_items = items;
-                }
+                if (!matched_items.length) continue;
                 break;
             }
             if (changed && items.length === 0 && attempt >= 6) {
@@ -658,8 +708,6 @@ export class AliyunMailAdapter implements MailSiteAdapter {
             return { ok: false, matched_count: 0, error: `未搜索到 ${query} 的相关邮件`, };
         }
 
-        const best = pick_best_mail_item(matched_items, options);
-        const mail_id = await open_mail_list_item(best.item, selectors);
-        return { ok: true, mail_id, matched_count: matched_items.length, };
+        return open_match(matched_items);
     }
 }

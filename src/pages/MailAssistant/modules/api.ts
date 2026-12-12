@@ -12,6 +12,8 @@ import type {
     MailPromptKind,
     QueueImportResult,
     ReplyQueueStatus,
+    TencentDocSyncRecord,
+    TencentDocsTestResult,
     UpsertResult
 } from '@shared/mail/types';
 
@@ -117,3 +119,36 @@ export const mark_queue_ready = (ids: number[]) =>
 
 export const delete_queue_item = (id: number) =>
     invoke<void>('mail_queue_delete', { id, });
+
+export interface TencentDriveEntry {
+    id: string;
+    title: string;
+    kind: string;
+    owner: string | null;
+    modified: number | null;
+    url: string | null;
+}
+
+export const list_tencent_folders = (folder_id: string) =>
+    invoke<TencentDriveEntry[]>('mail_tencent_docs_folders', { folder_id, });
+
+export const test_tencent_docs = () =>
+    invoke<TencentDocsTestResult>('mail_tencent_docs_test');
+
+export const list_tencent_doc_syncs = () =>
+    invoke<TencentDocSyncRecord[]>('mail_tencent_docs_sync_list');
+
+export const export_tencent_doc_day = (date_key: string, replace_file_id?: string) => {
+    const tz_offset_minutes = -new Date().getTimezoneOffset();
+    return invoke<TencentDocSyncRecord>('mail_tencent_docs_export_day', {
+        date_key,
+        replace_file_id: replace_file_id ?? null,
+        tz_offset_minutes,
+    });
+};
+
+export const import_tencent_doc_day = (date_key: string) =>
+    invoke<QueueImportResult>('mail_tencent_docs_import_day', { date_key, });
+
+export const delete_tencent_doc_sync = (date_key: string) =>
+    invoke<void>('mail_tencent_docs_sync_delete', { date_key, });

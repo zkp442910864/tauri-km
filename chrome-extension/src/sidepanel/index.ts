@@ -8,7 +8,7 @@ import type {
     UpsertResult
 } from '@shared/mail/types';
 import { get_bind_data } from '../shared/bridge';
-import type { MailContext } from '../shared/adapter';
+import { mail_id_from_url, type MailContext } from '../shared/adapter';
 
 type BridgeResult<T> = { ok: boolean; data?: T; error?: string };
 type TabKey = 'reply' | 'extract' | 'queue' | 'optimize';
@@ -48,6 +48,7 @@ const state = {
     bridge_ok: null as boolean | null,
     context: null as MailBridgeContext | null,
     mail: null as MailContext | null,
+    extracted: null as { body: string; subject: string; sender: string; url?: string } | null,
     records: [] as CustomerMailRecord[],
     queue: [] as CustomerMailReplyQueueItem[],
     queue_show_sent: false,
@@ -125,7 +126,7 @@ const read_context = async () => {
     state.bridge_ok = health_result.ok;
     state.context = context_result.data ?? null;
     state.mail = await fetch_mail_from_tab();
-    if (state.mail) {
+    if (state.mail && !state.extracted) {
         if (state.mail.customer_email) {
             state.extract_form.customer_email = state.mail.customer_email;
         }
@@ -459,8 +460,15 @@ const run_ai_extract = async (only_fill_empty = false) => {
     if (!payload.body.trim()) {
         throw new Error('未读取到邮件正文，无法自动摘录');
     }
+    const source = {
+        body: payload.body,
+        subject: payload.subject,
+        sender: latest?.sender ?? '',
+        url: state.manual_text ? undefined : latest?.mail_url,
+    };
     const result = await call_bridge<Record<string, unknown>>('/api/ai/extract', { body: payload, });
     if (!result.ok) throw new Error(result.error);
+    state.extracted = source;
     const form = state.extract_form as unknown as Record<string, string>;
     Object.entries(result.data ?? {}).forEach(([key, value]) => {
         if (key in state.extract_form && key !== 'append_summary') {
@@ -521,8 +529,25 @@ const with_busy = async (key: string, fn: () => Promise<void>) => {
     }
 };
 
-const locate_queue_mail = (tab_id: number, item: CustomerMailReplyQueueItem) =>
-    chrome.tabs.sendMessage(tab_id, {
+const locate_queue_mail = async (tab_id: number, item: CustomerMailReplyQueueItem) => {
+    if (item.mail_url) {
+        const expected = mail_id_from_url(item.mail_url);
+        if (!expected) throw new Error('原信地址无效，请手动核对，已停止自动定位');
+        const matches = (mail: MailContext | null) => mail?.body_detected && mail.mail_url
+            && mail_id_from_url(mail.mail_url) === expected
+            && mail.customer_email.trim().toLowerCase() === item.customer_email.trim().toLowerCase();
+        const current = await fetch_mail_from_tab();
+        if (matches(current)) return { ok: true, already_open: true, };
+        if (!current) throw new Error('请在已登录的阿里邮箱中打开原信');
+        await chrome.tabs.update(tab_id, { url: item.mail_url, });
+        for (let attempt = 0; attempt < 40; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            if ((await current_tab())?.id !== tab_id) break;
+            if (matches(await fetch_mail_from_tab())) return { ok: true, already_open: false, };
+        }
+        throw new Error('未能核对原信编号和客户邮箱，已停止操作，不会改用搜索');
+    }
+    return chrome.tabs.sendMessage(tab_id, {
         type: 'mail-locate',
         payload: {
             customer_email: item.customer_email,
@@ -535,6 +560,7 @@ const locate_queue_mail = (tab_id: number, item: CustomerMailReplyQueueItem) =>
             account_email: state.context?.account_email ?? '',
         },
     }) as Promise<{ ok?: boolean; already_open?: boolean; matched_count?: number; error?: string } | undefined>;
+};
 
 const run_action = async (action: string, queue_id?: number) => {
     collect_form();
@@ -570,7 +596,7 @@ const run_action = async (action: string, queue_id?: number) => {
                     }
                     else {
                         const extra = resp.matched_count && resp.matched_count > 1 ? `（共找到 ${resp.matched_count} 封，已打开最匹配的一封）` : '';
-                        set_notice('ok', `已自动搜索并打开该客户邮件${extra}`);
+                        set_notice('ok', item.mail_url ? '已通过摘要地址打开并核对原信' : `已自动搜索并打开该客户邮件${extra}`);
                     }
                 }
                 else {
@@ -628,12 +654,14 @@ const run_action = async (action: string, queue_id?: number) => {
                         return;
                     }
                 }
+                if (!item.mail_url && !window.confirm('此记录没有原信地址，只能按邮箱匹配。请核对当前邮件，确认是原信后再继续。')) return;
                 const resp = await chrome.tabs.sendMessage(tab.id, {
                     type: 'mail-insert-reply',
                     payload: {
                         html: escape_html(item.reply_text).replace(/\n/g, '<br>'),
                         auto_open: true,
                         auto_send,
+                        expected_url: item.mail_url ?? undefined,
                         selectors: state.context?.selectors ?? {},
                     },
                 }) as { ok?: boolean; opened_reply?: boolean; sent?: boolean; error?: string } | undefined;
@@ -748,6 +776,7 @@ const run_action = async (action: string, queue_id?: number) => {
             state.reply_result = null;
             state.conflicts = [];
             state.overwrite_fields = [];
+            state.extracted = null;
             state.extract_form = {
                 customer_email: '',
                 customer_name: '',
@@ -817,14 +846,19 @@ const run_action = async (action: string, queue_id?: number) => {
             if (!validation.valid) {
                 throw new Error(Object.values(validation.errors).join('；'));
             }
-            const mail_snapshot = mail_payload();
+            const mail_snapshot = state.extracted ?? {
+                ...mail_payload(),
+                sender: latest?.sender ?? '',
+                url: state.manual_text ? undefined : latest?.mail_url,
+            };
             const result = await call_bridge<UpsertResult>('/api/records/upsert', {
                 body: {
                     ...state.extract_form,
                     source_subject: state.extract_form.source_subject || state.mail?.subject,
                     overwrite_fields: state.overwrite_fields,
                     snapshot_subject: mail_snapshot.subject || state.extract_form.source_subject,
-                    snapshot_sender: state.mail?.sender ?? '',
+                    snapshot_sender: mail_snapshot.sender,
+                    snapshot_url: mail_snapshot.url,
                     snapshot_body: mail_snapshot.body,
                 },
             });
@@ -837,6 +871,7 @@ const run_action = async (action: string, queue_id?: number) => {
             }
             state.conflicts = [];
             state.overwrite_fields = [];
+            state.extracted = null;
             await read_context();
             set_notice('ok', result.data?.action === 'insert' ? '已新增客户台账并保存邮件快照' : '已合并更新客户台账并保存邮件快照');
         });

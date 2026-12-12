@@ -13,6 +13,7 @@ const SUGGESTED_ACTION_FG_HEX: u32 = 0x000000;
 
 #[derive(Debug, Clone)]
 pub struct ImportedActionRow {
+    pub snapshot_id: Option<i64>,
     pub row_number: usize,
     pub record_id: Option<i64>,
     pub customer_email: String,
@@ -87,6 +88,15 @@ pub fn build_records_xlsx(
     snapshots: &[CustomerMailSnapshot],
     tz_offset_minutes: i32,
 ) -> Result<Vec<u8>, String> {
+    build_linked_xlsx(records, snapshots, tz_offset_minutes, &[])
+}
+
+pub fn build_linked_xlsx(
+    records: &[CustomerMailRecord],
+    snapshots: &[CustomerMailSnapshot],
+    tz_offset_minutes: i32,
+    links: &[(String, String)],
+) -> Result<Vec<u8>, String> {
     let mut workbook = Workbook::new();
 
     let header_format = Format::new()
@@ -141,12 +151,8 @@ pub fn build_records_xlsx(
     let main_headers = [
         "ID",
         "客户邮箱",
-        "客户姓名",
-        "订单号",
-        "联系电话",
-        "收货地址",
+        "客户信息",
         "客户摘要",
-        "邮件快照",
         "创建时间",
         "更新时间",
         "建议操作",
@@ -169,8 +175,16 @@ pub fn build_records_xlsx(
         update_width(&mut main_widths, col, title);
     }
 
+    let snapshot_col = main_headers.len() as u16;
+    main_sheet.write_string(0, snapshot_col, "快照ID").map_err(|err| err.to_string())?;
+    main_sheet.set_column_hidden(snapshot_col).map_err(|err| err.to_string())?;
     for (index, record) in records.iter().enumerate() {
-        let row = (index + 1) as u32;
+        if let Some(snapshot) = snapshot_groups.get(&record.id).and_then(|items| items.first()) {
+            main_sheet.write_number((index * 2 + 1) as u32, snapshot_col, snapshot.id as f64)
+                .map_err(|err| err.to_string())?;
+        }
+        let row = (index * 2 + 1) as u32;
+        let snapshot_row = row + 1;
         let id_str = record.id.to_string();
         let name = record.customer_name.as_deref().unwrap_or_default();
         let order_no = record.order_no.as_deref().unwrap_or_default();
@@ -181,41 +195,46 @@ pub fn build_records_xlsx(
         let updated_at = format_timestamp_ms(record.updated_at, tz_offset_minutes);
         let snap_count = snapshot_groups.get(&record.id).map(|items| items.len()).unwrap_or(0);
 
+        main_sheet
+            .merge_range(row, 0, snapshot_row, 0, "", &cell_format)
+            .map_err(|err| err.to_string())?;
         main_sheet.write_number_with_format(row, 0, record.id as f64, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 1, &record.customer_email, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 2, name, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 3, order_no, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 4, phone, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 5, address, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 6, &summary, &cell_format).map_err(|err| err.to_string())?;
-
-        let snap_label = if let Some(target_row) = first_snapshot_row.get(&record.id) {
-            let text = format!("共 {} 条（点击查看）", snap_count);
-            let url = format!("internal:'邮件快照'!A{}", target_row);
+        main_sheet
+            .merge_range(row, 1, snapshot_row, 1, &record.customer_email, &cell_format)
+            .map_err(|err| err.to_string())?;
+        let details = truncate_excel_cell(&format!(
+            "客户姓名：{name}\n订单号：{order_no}\n联系电话：{phone}\n收货地址：{address}"
+        ));
+        main_sheet
+            .write_string_with_format(row, 2, &details, &cell_format)
+            .map_err(|err| err.to_string())?;
+        let snapshot_line = if let Some(target_row) = first_snapshot_row.get(&record.id) {
+            let label = format!("邮件快照：共 {snap_count} 条（点击查看）");
+            let url = format!("internal:'邮件快照'!A{target_row}");
             main_sheet
-                .write_url_with_text(row, 7, url.as_str(), text.as_str())
+                .write_url_with_options(snapshot_row, 2, url.as_str(), label.as_str(), "查看邮件快照", Some(&link_format))
                 .map_err(|err| err.to_string())?;
-            main_sheet.set_cell_format(row, 7, &link_format).map_err(|err| err.to_string())?;
-            text
+            label
         } else {
-            main_sheet.write_string_with_format(row, 7, "无", &cell_format).map_err(|err| err.to_string())?;
-            "无".to_string()
+            main_sheet
+                .write_string_with_format(snapshot_row, 2, "邮件快照：无", &cell_format)
+                .map_err(|err| err.to_string())?;
+            "邮件快照：无".to_string()
         };
-
-        main_sheet.write_string_with_format(row, 8, &created_at, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 9, &updated_at, &cell_format).map_err(|err| err.to_string())?;
-        main_sheet.write_string_with_format(row, 10, "", &action_cell_format).map_err(|err| err.to_string())?;
 
         update_width(&mut main_widths, 0, &id_str);
         update_width(&mut main_widths, 1, &record.customer_email);
-        update_width(&mut main_widths, 2, name);
-        update_width(&mut main_widths, 3, order_no);
-        update_width(&mut main_widths, 4, phone);
-        update_width(&mut main_widths, 5, address);
-        update_width(&mut main_widths, 6, &summary);
-        update_width(&mut main_widths, 7, &snap_label);
-        update_width(&mut main_widths, 8, &created_at);
-        update_width(&mut main_widths, 9, &updated_at);
+        for (col, value) in [(3, &summary), (4, &created_at), (5, &updated_at)] {
+            main_sheet
+                .merge_range(row, col, snapshot_row, col, value, &cell_format)
+                .map_err(|err| err.to_string())?;
+            update_width(&mut main_widths, col as usize, value);
+        }
+        update_width(&mut main_widths, 2, &details);
+        update_width(&mut main_widths, 2, &snapshot_line);
+        main_sheet
+            .merge_range(row, action_col as u16, snapshot_row, action_col as u16, "", &action_cell_format)
+            .map_err(|err| err.to_string())?;
     }
 
     for (col, width_px) in main_widths.iter().enumerate() {
@@ -223,20 +242,8 @@ pub fn build_records_xlsx(
             .set_column_width_pixels(col as u16, (*width_px).min(MAX_COL_WIDTH_PX))
             .map_err(|err| err.to_string())?;
     }
-    let main_last_row = records.len() as u32;
-    main_sheet
-        .autofilter(0, 0, main_last_row, (main_headers.len() - 1) as u16)
-        .map_err(|err| err.to_string())?;
-
-    let snap_headers = [
-        "台账ID",
-        "客户邮箱",
-        "订单号",
-        "邮件主题",
-        "发件人",
-        "邮件原文",
-        "快照时间",
-    ];
+    // 主表每条记录跨两行，逐行筛选或排序会拆散客户与快照。
+    let snap_headers = ["台账ID", "快照信息", "邮件原文"];
     let mut snap_widths = vec![MIN_COL_WIDTH_PX; snap_headers.len()];
 
     let snap_sheet = workbook.add_worksheet();
@@ -262,20 +269,16 @@ pub fn build_records_xlsx(
         let created_at = format_timestamp_ms(snapshot.created_at, tz_offset_minutes);
 
         snap_sheet.write_number_with_format(row, 0, snapshot.record_id as f64, &cell_format).map_err(|err| err.to_string())?;
-        snap_sheet.write_string_with_format(row, 1, &snapshot.customer_email, &cell_format).map_err(|err| err.to_string())?;
-        snap_sheet.write_string_with_format(row, 2, order_no, &cell_format).map_err(|err| err.to_string())?;
-        snap_sheet.write_string_with_format(row, 3, subject, &cell_format).map_err(|err| err.to_string())?;
-        snap_sheet.write_string_with_format(row, 4, sender, &cell_format).map_err(|err| err.to_string())?;
-        snap_sheet.write_string_with_format(row, 5, &body, &cell_format).map_err(|err| err.to_string())?;
-        snap_sheet.write_string_with_format(row, 6, &created_at, &cell_format).map_err(|err| err.to_string())?;
+        let info = truncate_excel_cell(&format!(
+            "客户邮箱：{}\n订单号：{order_no}\n邮件主题：{subject}\n发件人：{sender}\n快照时间：{created_at}",
+            snapshot.customer_email
+        ));
+        snap_sheet.write_string_with_format(row, 1, &info, &cell_format).map_err(|err| err.to_string())?;
+        snap_sheet.write_string_with_format(row, 2, &body, &cell_format).map_err(|err| err.to_string())?;
 
         update_width(&mut snap_widths, 0, &record_id_str);
-        update_width(&mut snap_widths, 1, &snapshot.customer_email);
-        update_width(&mut snap_widths, 2, order_no);
-        update_width(&mut snap_widths, 3, subject);
-        update_width(&mut snap_widths, 4, sender);
-        update_width(&mut snap_widths, 5, &body);
-        update_width(&mut snap_widths, 6, &created_at);
+        update_width(&mut snap_widths, 1, &info);
+        update_width(&mut snap_widths, 2, &body);
     }
 
     for (col, width_px) in snap_widths.iter().enumerate() {
@@ -288,6 +291,19 @@ pub fn build_records_xlsx(
         .autofilter(0, 0, snap_last_row, (snap_headers.len() - 1) as u16)
         .map_err(|err| err.to_string())?;
 
+    if !links.is_empty() {
+        let sheet = workbook.add_worksheet();
+        sheet.set_name("台账目录").map_err(|err| err.to_string())?;
+        sheet.set_column_width_pixels(0, 360).map_err(|err| err.to_string())?;
+        sheet.write_string_with_format(0, 0, "同目录台账（导出时）", &header_format)
+            .map_err(|err| err.to_string())?;
+        for (index, (title, url)) in links.iter().enumerate() {
+            let row = index as u32 + 1;
+            sheet.set_row_height(row, 24).map_err(|err| err.to_string())?;
+            sheet.write_url_with_options(row, 0, url.as_str(), title.as_str(), "打开", Some(&link_format))
+                .map_err(|err| err.to_string())?;
+        }
+    }
     workbook
         .save_to_buffer()
         .map_err(|err| format!("生成 Excel 文件失败: {}", err))
@@ -343,6 +359,8 @@ pub fn parse_import_xlsx(bytes: &[u8]) -> Result<ParsedImportXlsx, String> {
 
     let mut id_col: Option<usize> = None;
     let mut email_col: Option<usize> = None;
+    let snapshot_col = header_row.iter().position(|cell| cell_to_string(cell) == "快照ID");
+    let mut info_col = None;
     let mut order_col: Option<usize> = None;
     let mut action_col: Option<usize> = None;
 
@@ -353,6 +371,8 @@ pub fn parse_import_xlsx(bytes: &[u8]) -> Result<ParsedImportXlsx, String> {
             id_col = Some(idx);
         } else if title == "客户邮箱" || lower == "customer_email" || lower == "email" {
             email_col = Some(idx);
+        } else if title == "客户信息" {
+            info_col = Some(idx);
         } else if title == "订单号" || lower == "order_no" {
             order_col = Some(idx);
         } else if title == "建议操作" || lower == "suggested_action" {
@@ -368,6 +388,12 @@ pub fn parse_import_xlsx(bytes: &[u8]) -> Result<ParsedImportXlsx, String> {
     let mut rows = Vec::new();
     let mut skipped_empty_action = 0usize;
     for (row_offset, row) in rows_iter.enumerate() {
+        let is_snapshot_row = info_col
+            .and_then(|idx| row.get(idx))
+            .is_some_and(|cell| cell_to_string(cell).starts_with("邮件快照："));
+        if is_snapshot_row {
+            continue;
+        }
         let suggested_action = row
             .get(action_idx)
             .map(cell_to_string)
@@ -384,8 +410,14 @@ pub fn parse_import_xlsx(bytes: &[u8]) -> Result<ParsedImportXlsx, String> {
         let order_no = order_col
             .and_then(|idx| row.get(idx))
             .map(cell_to_string)
+            .or_else(|| {
+                let info = cell_to_string(row.get(info_col?)?);
+                info.lines().find_map(|line| line.strip_prefix("订单号："))
+                    .map(|value| value.trim().to_owned())
+            })
             .filter(|value| !value.is_empty());
         rows.push(ImportedActionRow {
+            snapshot_id: snapshot_col.and_then(|idx| row.get(idx)).and_then(cell_to_i64),
             row_number: row_offset + 2,
             record_id,
             customer_email,
@@ -442,12 +474,37 @@ mod tests {
         let mut wb: Xlsx<_> = open_workbook_from_rs(cursor).expect("read xlsx");
         let range = wb.worksheet_range("客户台账").expect("sheet");
         let headers: Vec<String> = range.rows().next().expect("header").iter().map(cell_to_string).collect();
-        assert!(!headers.iter().any(|item| item == "来源主题"));
-        assert_eq!(headers.last().map(String::as_str), Some("建议操作"));
+        assert_eq!(headers, ["ID", "客户邮箱", "客户信息", "客户摘要", "创建时间", "更新时间", "建议操作", "快照ID"]);
+        assert_eq!(cell_to_i64(&range[(1, 7)]), Some(1));
+        assert_eq!(cell_to_string(&range[(1, 2)]),
+            "客户姓名：Alice\n订单号：111-2222222-3333333\n联系电话：(912)-227-0576\n收货地址：257 Canada Dr, Camden, SC 29020");
+        assert_eq!(cell_to_string(&range[(2, 2)]), "邮件快照：共 1 条（点击查看）");
+
+        let snapshots = wb.worksheet_range("邮件快照").expect("snapshot sheet");
+        assert_eq!(snapshots.width(), 3);
+        assert_eq!(cell_to_string(&snapshots[(0, 1)]), "快照信息");
+        assert_eq!(cell_to_string(&snapshots[(1, 1)]), format!(
+            "客户邮箱：buyer@example.com\n订单号：111-2222222-3333333\n邮件主题：New customer message\n发件人：mailer@shopify.com\n快照时间：{}",
+            format_timestamp_ms(1_765_296_060_000, 480)
+        ));
+        assert_eq!(cell_to_string(&snapshots[(1, 2)]), "Hello, my keyboard flickers.");
 
         let parsed = parse_import_xlsx(&bytes).expect("parse empty action");
         assert_eq!(parsed.rows.len(), 0);
         assert_eq!(parsed.skipped_empty_action, 1);
+    }
+
+    #[test]
+    fn directory_links_keep_ledger_first() {
+        let links = vec![
+            ("当前台账".into(), "internal:'客户台账'!A1".into()),
+            ("客户台账_2026-12-09".into(), "https://docs.qq.com/sheet/test".into()),
+        ];
+        let bytes = build_linked_xlsx(&[], &[], 480, &links).unwrap();
+        let mut wb: Xlsx<_> = open_workbook_from_rs(Cursor::new(bytes)).unwrap();
+        assert_eq!(wb.sheet_names(), ["客户台账", "邮件快照", "台账目录"]);
+        let sheet = wb.worksheet_range("台账目录").unwrap();
+        assert_eq!(cell_to_string(&sheet[(2, 0)]), links[1].0);
     }
 
     #[test]
@@ -476,6 +533,21 @@ mod tests {
         assert_eq!(parsed.skipped_empty_action, 1);
         assert_eq!(parsed.rows[0].record_id, Some(12));
         assert_eq!(parsed.rows[0].customer_email, "a@example.com");
+        assert_eq!(parsed.rows[0].order_no.as_deref(), Some("111-2222222-3333333"));
         assert_eq!(parsed.rows[0].suggested_action, "安排免费补发新键盘并请确认地址");
+    }
+
+    #[test]
+    fn imports_order_from_customer_info() {
+        let mut wb = Workbook::new();
+        let ws = wb.add_worksheet();
+        ws.write_string(0, 0, "ID").unwrap();
+        ws.write_string(0, 1, "客户信息").unwrap();
+        ws.write_string(0, 2, "建议操作").unwrap();
+        ws.write_number(1, 0, 7.0).unwrap();
+        ws.write_string(1, 1, "客户姓名：Alice\n订单号：001-23\n邮件快照：无").unwrap();
+        ws.write_string(1, 2, "补发").unwrap();
+        let parsed = parse_import_xlsx(&wb.save_to_buffer().unwrap()).unwrap();
+        assert_eq!(parsed.rows[0].order_no.as_deref(), Some("001-23"));
     }
 }

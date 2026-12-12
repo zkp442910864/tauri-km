@@ -10,6 +10,7 @@ interface ReplyQueuePanelProps {
     loading: boolean;
     onRefresh: () => Promise<void>;
     onImportExcel: () => Promise<void>;
+    onOpenTencentDocs: () => void;
     onNotify: (message: string, error?: boolean) => void;
 }
 
@@ -21,7 +22,7 @@ const STATUS_META: Record<ReplyQueueStatus, { label: string; color: string }> = 
     failed: { label: '生成失败', color: 'error', },
 };
 
-export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onNotify, }: ReplyQueuePanelProps) => {
+export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOpenTencentDocs, onNotify, }: ReplyQueuePanelProps) => {
     const [, update,] = useStateExtend({});
     const { current: state, } = useRef({
         filter: 'all' as ReplyQueueStatus | 'all',
@@ -245,6 +246,9 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onNo
             title="批量处理与待发队列"
             extra={
                 <Space wrap>
+                    <Button onClick={onOpenTencentDocs}>
+                        从腾讯文档导入
+                    </Button>
                     <Button type="primary" loading={state.importing} onClick={() => void handle_import()}>
                         导入 Excel 批量处理
                     </Button>

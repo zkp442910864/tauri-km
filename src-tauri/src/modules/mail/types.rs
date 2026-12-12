@@ -70,6 +70,8 @@ pub struct MailAssistantConfig {
     pub ai: MailAiConfig,
     pub bridge: MailBridgeConfig,
     #[serde(default)]
+    pub tencent_docs: TencentDocsConfig,
+    #[serde(default)]
     pub cft_path: String,
     #[serde(default = "default_system_senders")]
     pub system_senders: Vec<String>,
@@ -87,6 +89,40 @@ pub struct MailAssistantConfig {
 pub struct MailBridgeConfig {
     #[serde(default = "default_bridge_port")]
     pub port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct TencentDocsConfig {
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub open_id: String,
+    #[serde(default = "default_tencent_folder_id")]
+    pub folder_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TencentDocSyncRecord {
+    pub id: i64,
+    pub date_key: String,
+    pub file_id: String,
+    pub file_name: String,
+    pub doc_url: String,
+    pub record_count: i64,
+    pub exported_at: i64,
+    pub last_imported_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TencentDocsTestResult {
+    pub ok: bool,
+    pub folder_id: String,
+    pub item_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +193,7 @@ pub struct UpsertInput {
     pub snapshot_sender: Option<String>,
     #[serde(default)]
     pub snapshot_body: Option<String>,
+    pub snapshot_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +227,8 @@ pub struct BindResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomerMailReplyQueueItem {
+    #[serde(default)]
+    pub mail_url: Option<String>,
     pub id: i64,
     pub record_id: i64,
     pub account_id: String,
@@ -237,6 +276,18 @@ impl Default for RemoteDebugging {
     }
 }
 
+impl Default for TencentDocsConfig {
+    fn default() -> Self {
+        Self {
+            client_id: String::new(),
+            client_secret: String::new(),
+            access_token: String::new(),
+            open_id: String::new(),
+            folder_id: default_tencent_folder_id(),
+        }
+    }
+}
+
 impl Default for MailAssistantConfig {
     fn default() -> Self {
         Self {
@@ -249,6 +300,7 @@ impl Default for MailAssistantConfig {
                 json_mode: true,
             },
             bridge: MailBridgeConfig { port: default_bridge_port(), },
+            tencent_docs: TencentDocsConfig::default(),
             cft_path: String::new(),
             system_senders: default_system_senders(),
             selectors: HashMap::new(),
@@ -257,6 +309,10 @@ impl Default for MailAssistantConfig {
             bind_tokens: HashMap::new(),
         }
     }
+}
+
+fn default_tencent_folder_id() -> String {
+    "/".to_string()
 }
 
 fn default_bridge_port() -> u16 {
@@ -331,6 +387,8 @@ pub fn mask_api_key(key: &str) -> String {
 pub fn public_config(config: &MailAssistantConfig) -> MailAssistantConfig {
     let mut result = config.clone();
     result.ai.api_key = mask_api_key(&config.ai.api_key);
+    result.tencent_docs.client_secret = mask_api_key(&config.tencent_docs.client_secret);
+    result.tencent_docs.access_token = mask_api_key(&config.tencent_docs.access_token);
     for account in &mut result.accounts {
         if !account.password.is_empty() {
             account.password = "********".to_string();

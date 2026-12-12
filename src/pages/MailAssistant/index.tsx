@@ -2,18 +2,27 @@ import { useStateExtend } from '@/hooks';
 import { log_error } from '@/utils';
 import { Alert, Badge, Button, Space, Tabs, Tag, Typography, message } from 'antd';
 import { useCallback, useEffect, useRef } from 'react';
-import type { BridgeStatus, CustomerMailRecord, CustomerMailReplyQueueItem, MailAssistantConfig } from '@shared/mail/types';
+import type {
+    BridgeStatus,
+    CustomerMailRecord,
+    CustomerMailReplyQueueItem,
+    MailAssistantConfig,
+    QueueImportResult,
+    TencentDocSyncRecord
+} from '@shared/mail/types';
 import { AccountsPanel } from './components/AccountsPanel';
 import { AiConfigPanel } from './components/AiConfigPanel';
 import { PromptCenterPanel } from './components/PromptCenterPanel';
 import { RecordsPanel } from './components/RecordsPanel';
 import { ReplyQueuePanel } from './components/ReplyQueuePanel';
+import { TencentDocsPanel } from './components/TencentDocsPanel';
 import * as api from './modules/api';
 import { useMailEvents } from './modules/useMailEvents';
 
 const default_config: MailAssistantConfig = {
     ai: { base_url: '', api_key: '', model: '', timeout_ms: 60000, temperature: 0.3, json_mode: true, },
     bridge: { port: 17800, },
+    tencent_docs: { client_id: '', client_secret: '', access_token: '', open_id: '', folder_id: '/', },
     cft_path: '',
     system_senders: [],
     selectors: {},
@@ -29,6 +38,7 @@ const MailAssistant = () => {
         bridge: null as BridgeStatus | null,
         records: [] as CustomerMailRecord[],
         queue: [] as CustomerMailReplyQueueItem[],
+        tencent_syncs: [] as TencentDocSyncRecord[],
         active_tab: 'accounts',
         loaded: false,
         loading: false,
@@ -37,6 +47,8 @@ const MailAssistant = () => {
         records_loading: false,
         queue_loaded: false,
         queue_loading: false,
+        tencent_loaded: false,
+        tencent_loading: false,
         search: {
             email: '',
             order_no: '',
@@ -92,25 +104,44 @@ const MailAssistant = () => {
         void update({});
     }, [state, update,]);
 
+    const refresh_tencent_syncs = useCallback(async () => {
+        if (state.tencent_loading) return;
+        state.tencent_loading = true;
+        const result = await log_error.capture_error(() => api.list_tencent_doc_syncs(), '读取腾讯文档同步记录');
+        state.tencent_syncs = Array.isArray(result) ? result : [];
+        state.tencent_loaded = true;
+        state.tencent_loading = false;
+        void update({});
+    }, [state, update,]);
+
+    const notify_import_result = useCallback(async (sourceLabel: string, result: QueueImportResult) => {
+        await refresh_queue();
+        state.active_tab = 'queue';
+        void update({});
+        const parts = [
+            `新增 ${result.imported} 条`,
+            result.updated > 0 ? `更新 ${result.updated} 条` : '',
+            result.skipped_empty_action > 0 ? `跳过空操作 ${result.skipped_empty_action} 条` : '',
+            result.unmatched.length > 0 ? `未匹配 ${result.unmatched.length} 条` : '',
+        ].filter(Boolean);
+        notify(`${sourceLabel}完成：${parts.join('，')}`, result.imported === 0 && result.updated === 0);
+    }, [notify, refresh_queue, state, update,]);
+
     const handle_import_excel = useCallback(async () => {
         try {
             const result = await api.run_logged('导入 Excel 批量处理', () => api.import_queue_xlsx());
             if (!result) return;
-            await refresh_queue();
-            state.active_tab = 'queue';
-            void update({});
-            const parts = [
-                `新增 ${result.imported} 条`,
-                result.updated > 0 ? `更新 ${result.updated} 条` : '',
-                result.skipped_empty_action > 0 ? `跳过空操作 ${result.skipped_empty_action} 条` : '',
-                result.unmatched.length > 0 ? `未匹配 ${result.unmatched.length} 条` : '',
-            ].filter(Boolean);
-            notify(`Excel 导入完成：${parts.join('，')}`, result.imported === 0 && result.updated === 0);
+            await notify_import_result('Excel 导入', result);
         }
         catch (error) {
             notify(String(error), true);
         }
-    }, [notify, refresh_queue, state, update,]);
+    }, [notify, notify_import_result,]);
+
+    const open_tencent_tab = useCallback(() => {
+        state.active_tab = 'tencent';
+        void update({});
+    }, [state, update,]);
 
     useMailEvents(
         useCallback(() => {
@@ -121,7 +152,10 @@ const MailAssistant = () => {
         }, [refresh_records,]),
         useCallback(() => {
             void refresh_queue();
-        }, [refresh_queue,])
+        }, [refresh_queue,]),
+        useCallback(() => {
+            void refresh_tencent_syncs();
+        }, [refresh_tencent_syncs,])
     );
 
     useEffect(() => {
@@ -141,6 +175,12 @@ const MailAssistant = () => {
             void refresh_queue();
         }
     }, [refresh_queue, state, state.loaded, state.queue_loaded,]);
+
+    useEffect(() => {
+        if (state.loaded && !state.tencent_loaded && !state.tencent_loading) {
+            void refresh_tencent_syncs();
+        }
+    }, [refresh_tencent_syncs, state, state.loaded, state.tencent_loaded,]);
 
     const save = async (config: MailAssistantConfig) => {
         await api.run_logged('保存邮件配置', async () => {
@@ -233,6 +273,7 @@ const MailAssistant = () => {
                                 }}
                                 onRefresh={refresh_records}
                                 onImportExcel={handle_import_excel}
+                                onOpenTencentDocs={open_tencent_tab}
                                 onNotify={notify}
                             />,
                         },
@@ -244,6 +285,22 @@ const MailAssistant = () => {
                                 loading={state.queue_loading}
                                 onRefresh={refresh_queue}
                                 onImportExcel={handle_import_excel}
+                                onOpenTencentDocs={open_tencent_tab}
+                                onNotify={notify}
+                            />,
+                        },
+                        {
+                            key: 'tencent',
+                            label: `腾讯文档同步 (${state.tencent_syncs.length})`,
+                            children: <TencentDocsPanel
+                                active={state.active_tab === 'tencent'}
+                                records={state.records}
+                                config={state.config}
+                                syncs={state.tencent_syncs}
+                                loading={state.tencent_loading}
+                                onSaveConfig={save}
+                                onRefreshSyncs={refresh_tencent_syncs}
+                                onImportedQueue={(result, dateKey) => notify_import_result(`腾讯文档 (${dateKey}) 导入`, result)}
                                 onNotify={notify}
                             />,
                         },

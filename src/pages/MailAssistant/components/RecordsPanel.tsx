@@ -32,10 +32,11 @@ interface RecordsPanelProps {
     onSearchChange: (patch: Partial<RecordsPanelProps['search']>) => void;
     onRefresh: () => Promise<void>;
     onImportExcel: () => Promise<void>;
+    onOpenTencentDocs: () => void;
     onNotify: (message: string, error?: boolean) => void;
 }
 
-export const RecordsPanel = ({ records, search, onSearchChange, onRefresh, onImportExcel, onNotify, }: RecordsPanelProps) => {
+export const RecordsPanel = ({ records, search, onSearchChange, onRefresh, onImportExcel, onOpenTencentDocs, onNotify, }: RecordsPanelProps) => {
     const [, update,] = useStateExtend({});
     const { current: state, } = useRef({
         editing: null as CustomerMailRecord | null,
@@ -165,6 +166,9 @@ export const RecordsPanel = ({ records, search, onSearchChange, onRefresh, onImp
             title="客户台账"
             extra={
                 <Space>
+                    <Button onClick={onOpenTencentDocs}>
+                        腾讯文档按天同步
+                    </Button>
                     <Button onClick={() => void onImportExcel()}>
                         导入 Excel 批量处理
                     </Button>

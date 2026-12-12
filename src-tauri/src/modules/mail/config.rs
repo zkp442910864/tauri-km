@@ -56,6 +56,19 @@ pub fn save_config(
     if next.ai.api_key.is_empty() || next.ai.api_key.contains("****") {
         next.ai.api_key = current.ai.api_key;
     }
+    if next.tencent_docs.client_secret.is_empty() || next.tencent_docs.client_secret.contains("****") {
+        next.tencent_docs.client_secret = current.tencent_docs.client_secret;
+    }
+    if next.tencent_docs.access_token.is_empty() || next.tencent_docs.access_token.contains("****") {
+        next.tencent_docs.access_token = current.tencent_docs.access_token;
+    }
+    if next.tencent_docs.folder_id.trim().is_empty() {
+        next.tencent_docs.folder_id = "/".to_string();
+    } else {
+        next.tencent_docs.folder_id = next.tencent_docs.folder_id.trim().to_string();
+    }
+    next.tencent_docs.client_id = next.tencent_docs.client_id.trim().to_string();
+    next.tencent_docs.open_id = next.tencent_docs.open_id.trim().to_string();
     let current_passwords: std::collections::HashMap<&str, &str> = current
         .accounts
         .iter()
