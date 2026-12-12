@@ -11,12 +11,12 @@ import { ResultData } from './components/ResultData';
 import { SyncEngine, SyncResult } from './modules/core/sync_engine';
 import { AwaitComponent } from '@/components/AwaitComponent';
 import { init_shopify_admin_api } from './modules/shopify_admin_api';
-import { store, store_init } from './modules/store';
+import { store } from './modules/store';
 import { TestButton } from './components/TestButton';
 import { OtherActionButton } from './components/OtherActionButton';
-import { init_database } from './modules/database';
 import { IConfig } from './modules/types/index.type';
 import { GLOBAL_DATA } from './modules/global_data';
+import { bootstrap } from '@/bootstrap';
 
 /**
  * 应用初始化流程 —— 加载配置、初始化数据库和 Shopify API。
@@ -45,9 +45,8 @@ const init_promise = (async () => {
         }
     };
 
-    await store_init();
+    await bootstrap();
     await confirm_config_data();
-    await init_database();
     init_shopify_admin_api();
 })();
 
@@ -107,7 +106,7 @@ const HomeInline = () => {
             const start = performance.now();
             const skus = assign_skus_to_arr();
 
-            const engine = new SyncEngine(current_site, skus, { abort_on_error: false });
+            const engine = new SyncEngine(current_site, skus, { abort_on_error: false, });
             const results = await engine.start();
 
             state.result = results;
@@ -139,9 +138,9 @@ const HomeInline = () => {
                         value={current_site}
                         onChange={(val) => void set_current_site(val)}
                     >
-                        {GLOBAL_DATA.CURRENT_STORE.config.amazon_domains.map(d => (
+                        {GLOBAL_DATA.CURRENT_STORE.config.amazon_domains.map(d =>
                             <Select.Option key={d.site} value={d.site}>{d.site}</Select.Option>
-                        ))}
+                        )}
                     </Select>
                     <Button type="primary" onClick={() => void action()}>运行(需要数据入库)</Button>
                     <OtherActionButton assign_skus={assign_skus_to_arr()} site={current_site}>

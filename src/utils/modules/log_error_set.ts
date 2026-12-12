@@ -168,7 +168,11 @@ export class LogOrErrorSet {
  */
 export const log_error = new Proxy({} as LogOrErrorSet, {
     get: (_, property) => {
-        return LogOrErrorSet.instance[property as keyof LogOrErrorSet];
+        return LogOrErrorSet.get_instance()[property as keyof LogOrErrorSet];
+    },
+    set: (_, property, value: unknown) => {
+        Reflect.set(LogOrErrorSet.get_instance(), property, value);
+        return true;
     },
 });
 

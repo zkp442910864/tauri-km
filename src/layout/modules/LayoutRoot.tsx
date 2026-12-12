@@ -1,4 +1,4 @@
-import { Outlet } from 'react-router';
+import { NavLink, Outlet } from 'react-router';
 
 /**
  * 应用布局根组件。
@@ -11,9 +11,14 @@ export const LayoutRoot = () => {
 
     return (
         <>
-            {/* <div className="p-4 flex un-justify-evenly m-b-10 un-border-dashed un-border-indigo-500 un-border">
-                <Link to={'Home'}>Home</Link>
-            </div> */}
+            <div className="flex un-gap-16px p-x-20 p-y-10 un-border-b un-border-gray-200 un-bg-white">
+                <NavLink to="/Home" className={({ isActive, }) => isActive ? 'un-color-blue-600 un-font-bold' : 'un-color-gray-600'}>
+                    商品同步
+                </NavLink>
+                <NavLink to="/MailAssistant" className={({ isActive, }) => isActive ? 'un-color-blue-600 un-font-bold' : 'un-color-gray-600'}>
+                    邮件 AI 助手
+                </NavLink>
+            </div>
             <Outlet />
         </>
     );

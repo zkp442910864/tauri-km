@@ -14,6 +14,13 @@ dist-ssr
 build
 *.local
 shopify_secret_key.json
+src-tauri/resources/cft/*.zip
+mail_assistant.json
+chrome-extension/dist
+.mail-extension-key
+src-tauri/resources/cft/*.pem
+src-tauri/resources/cft/*.pub
+src-tauri/resources/cft/last-known-good-versions.json
 
 # Editor directories and files
 .idea

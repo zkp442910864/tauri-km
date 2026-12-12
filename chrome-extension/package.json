@@ -1,0 +1,8 @@
+{
+    "name": "mail-assistant-extension",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "vite build --config vite.config.ts && vite build --config vite.content.config.ts"
+    }
+}

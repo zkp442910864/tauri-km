@@ -20,12 +20,15 @@ import 'layui/dist/css/layui.css';
 
 import '@unocss/reset/eric-meyer.css';
 import 'virtual:uno.css';
+import { bootstrap } from './bootstrap';
 
-void (() => {
+void (async () => {
     const [, dType,] = getDevice();
     createViewport(dType);
 
     dayjs.locale('zh-cn');
+
+    await bootstrap();
 
     createRoot(document.getElementById('root')!).render(
         <StrictMode>

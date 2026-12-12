@@ -13,6 +13,7 @@ export default defineConfig((_) => ({
     resolve: {
         alias: [
             { find: '@', replacement: resolve('./src'), },
+            { find: '@shared', replacement: resolve('./shared'), },
         ],
     },
     server: {

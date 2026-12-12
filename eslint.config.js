@@ -9,7 +9,7 @@ import { cwd } from 'process';
 
 export default tsEslint.config(
     {
-        ignores: ['dist', 'index.html', 'src-tauri', 'build',],
+        ignores: ['dist', 'index.html', 'src-tauri', 'build', 'chrome-extension/dist', 'chrome-extension', 'scripts', 'eslint.config.js',],
     },
     {
         files: ['**/*.ts', '**/*.tsx',],

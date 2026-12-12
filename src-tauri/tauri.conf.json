@@ -7,7 +7,7 @@
         "frontendDist": "../build",
         "devUrl": "http://localhost:6001",
         "beforeDevCommand": "pnpm dev",
-        "beforeBuildCommand": "pnpm build"
+        "beforeBuildCommand": "pnpm cft:fetch && pnpm ext:build && pnpm build"
     },
     "app": {
         "windows": [
@@ -29,6 +29,10 @@
     "bundle": {
         "active": true,
         "targets": ["app"],
+        "resources": [
+            "resources/cft/*.zip",
+            "resources/chrome-extension/dist/**/*"
+        ],
         "macOS": {
             "dmg": {
                 "appPosition": { "x": 180, "y": 170 },

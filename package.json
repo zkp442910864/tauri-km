@@ -9,8 +9,11 @@
         "tauri:dev": "tauri dev",
         "tauri:build": "tauri build",
         "tauri:build-debug": "tauri build --debug",
+        "cft:fetch": "node scripts/fetch-cft.mjs",
+        "ext:build": "vite build --config chrome-extension/vite.config.ts && vite build --config chrome-extension/vite.content.config.ts && node scripts/copy-ext-assets.mjs && node scripts/generate-ext-key.mjs",
+        "ext:watch": "vite build --watch --config chrome-extension/vite.content.config.ts",
         "lint": "eslint .",
-        "ts:check": "tsc -b",
+        "ts:check": "tsc -b && tsc -p chrome-extension",
         "preview": "vite preview"
     },
     "dependencies": {
@@ -44,6 +47,7 @@
         "@tauri-apps/cli": "^2.1.0",
         "@types/layui-src": "^2.6.4",
         "@types/node": "^22.10.1",
+        "@types/chrome": "^0.0.287",
         "@types/qs": "^6.9.17",
         "@types/react": "^18.3.12",
         "@types/react-dom": "^18.3.1",

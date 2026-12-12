@@ -1,0 +1,41 @@
+{
+    "manifest_version": 3,
+    "name": "MailAssistant 邮件助手",
+    "version": "0.1.0",
+    "description": "阿里企业邮箱 AI 上下文辅助回复、摘录入库与提示词优化",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxQ4HXI1MusIB1DqxCmlr+vZLeaertEu/Ruj5zrDoub/cE31sDurBl1gw3hAPZeGM7VG2IWV0Nw4tFHKASvnAJ5Hz38Ihqw5egKvOnSWqvqm735nkdc/9HUuGTh5CkQO47jYD0XTcd5u7gq6wOvLA9pGwBxaA6rq34a621I1zp5a0Gk6E/F00iGqtj4JxpKlaLbcxNCabTLgQrhz/awlaDikVnsEzl3bacM8fgppOHsEdYErMtXcdCpBEyPlaP1DplcLaAEY8KrwTlTuKHPhd+xmCR8SimAAb0jbu8JcJ5drm7+rSUXM2JpMA2tv7tQiRXTR0nnGW7LgtfvaBm8dYpQIDAQAB",
+    "permissions": [
+        "sidePanel",
+        "storage",
+        "clipboardWrite"
+    ],
+    "host_permissions": [
+        "https://qiye.aliyun.com/*",
+        "http://127.0.0.1/*"
+    ],
+    "background": {
+        "service_worker": "background.js",
+        "type": "module"
+    },
+    "side_panel": {
+        "default_path": "sidepanel.html"
+    },
+    "action": {
+        "default_title": "邮件 AI 助手"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "https://qiye.aliyun.com/*",
+                "http://127.0.0.1/*"
+            ],
+            "js": [
+                "content.js"
+            ],
+            "all_frames": true,
+            "match_about_blank": true,
+            "match_origin_as_fallback": true,
+            "run_at": "document_idle"
+        }
+    ]
+}

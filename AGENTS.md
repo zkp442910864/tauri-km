@@ -64,6 +64,11 @@ tauri-km 是一个 **Tauri v2 桌面应用**，核心业务是 Amazon 产品数�
 - 以 SKU 为主键进行比对
 - 结果类型: `add` | `update` | `remove` | `fit` | `warn`
 
+#### 邮件 AI 助手边界例外
+- `customer_mail_records` 台账与 `mail_assistant.json` 配置由 Rust 单一写入，桌面端与 Chrome 扩展只通过 Tauri 命令/Bridge 访问。
+- 台账合并（Upsert）逻辑由 Rust `src-tauri/src/modules/mail/db.rs` 实现，属于“业务逻辑在前端”原则的明确例外。
+- 相关变更需读取 `.github/skills/mail-assistant/SKILL.md`。
+
 ### 4. 数据流边界
 
 ```
@@ -133,6 +138,7 @@ src/
 | Tauri 命令、headless_chrome、Rust 模块、Cargo 依赖 | `.github/skills/tauri-rust/SKILL.md` |
 | React 组件、Hooks、Zustand、UnoCSS、路由 | `.github/skills/react-frontend/SKILL.md` |
 | 变更影响评估、安全边界、工程规范审查 | `.github/skills/harness-boundary/SKILL.md` |
+| 邮件助手配置、台账、Bridge、CfT、Chrome 扩展 | `.github/skills/mail-assistant/SKILL.md` |
 
 ### 执行流程
 

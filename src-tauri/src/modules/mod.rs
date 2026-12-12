@@ -10,6 +10,7 @@
 mod amazon_mod;
 mod common_mod;
 mod log_mod;
+pub mod mail;
 mod other_model;
 pub mod shopify_mod;
 

@@ -38,6 +38,9 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_http::init())
         .setup(|app| {
+            if let Err(err) = modules::mail::setup(&app.handle()) {
+                log::warn!("mail module setup failed: {}", err);
+            }
             // println!("WebView get_webview_window: {:?}", 3);
 
             let web_win = app.get_webview_window("main").unwrap();
@@ -87,6 +90,29 @@ pub fn run() {
             shopify_mod::task_shopify_store_product_finish,
             custom_test,
             take_graphql_client,
+            modules::mail::mail_get_config,
+            modules::mail::mail_save_config,
+            modules::mail::mail_bridge_status,
+            modules::mail::mail_bridge_restart,
+            modules::mail::mail_ai_test,
+            modules::mail::mail_records_query,
+            modules::mail::mail_record_snapshots,
+            modules::mail::mail_records_export_xlsx,
+            modules::mail::mail_queue_import_xlsx,
+            modules::mail::mail_queue_query,
+            modules::mail::mail_queue_generate,
+            modules::mail::mail_queue_update,
+            modules::mail::mail_queue_mark_ready,
+            modules::mail::mail_queue_delete,
+            modules::mail::mail_record_upsert,
+            modules::mail::mail_record_update,
+            modules::mail::mail_record_delete,
+            modules::mail::mail_prompt_history,
+            modules::mail::mail_prompt_save,
+            modules::mail::mail_prompt_restore,
+            modules::mail::mail_browser_launch,
+            modules::mail::mail_bind_code,
+            modules::mail::mail_cft_prepare,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

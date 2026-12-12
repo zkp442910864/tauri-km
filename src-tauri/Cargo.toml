@@ -25,14 +25,14 @@ tauri = { version = "2.1.0", features = [] }
 tauri-plugin-log = "2.0.0-rc"
 headless_chrome = "1.0.10"
 base64 = "0.22.1"
-tokio = "1.42.0"
+tokio = { version = "1.42.0", features = ["net", "sync", "time", "macros", "rt-multi-thread"] }
 tauri-plugin-http = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-fs = "2"
 template-matching = { version = "0.2.0", features = ["image"] }
 futures = "0.3.31"
 image = "0.25.5"
-reqwest = { version = "0.12", features = ["blocking"] }
+reqwest = { version = "0.12", features = ["blocking", "json"] }
 tauri-plugin-clipboard-manager = "2.2.0"
 lazy_static = "1.5.0"
 phf = "0.11.2"
@@ -40,6 +40,14 @@ tauri-plugin-persisted-scope = "2"
 tauri-plugin-store = "2"
 tauri-plugin-sql = {version = "2", features = ["sqlite"] }
 tauri-plugin-dialog = "2"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+rust_xlsxwriter = "0.80"
+calamine = "0.26"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-window-state = "2"
+
+[dev-dependencies]
+tauri = { version = "2.1.0", features = ["test"] }
+tower = { version = "0.5", features = ["util"] }
