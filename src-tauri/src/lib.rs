@@ -2,7 +2,7 @@ mod modules;
 use std::process::Command;
 
 use modules::{
-    custom_test, page_sustain_screenshot, shopify_mod, take_graphql_client, take_screenshot_v2,
+    custom_test, page_sustain_screenshot, shopify_mod, take_screenshot_v2,
     task_amazon_images_diff, task_amazon_images_diff_v2, task_amazon_product_fetch_html,
     task_create_folder, task_download_imgs, task_fetch_image, task_find_amazon_sku, MY_BROWSER,
     MY_BROWSER_STATUS,
@@ -89,12 +89,17 @@ pub fn run() {
             shopify_mod::task_shopify_store_product_update_item,
             shopify_mod::task_shopify_store_product_finish,
             custom_test,
-            take_graphql_client,
+            modules::shopify_auth::take_graphql_client,
+            modules::shopify_auth::load_shopify_config,
+            modules::shopify_auth::save_shopify_config,
+            modules::shopify_auth::test_shopify_connection,
             modules::mail::mail_get_config,
             modules::mail::mail_save_config,
             modules::mail::mail_bridge_status,
             modules::mail::mail_bridge_restart,
             modules::mail::mail_ai_test,
+            modules::mail::mail_ai_models,
+            modules::mail::ai::mail_order_draft,
             modules::mail::mail_records_query,
             modules::mail::mail_record_snapshots,
             modules::mail::mail_records_export_xlsx,

@@ -8,7 +8,6 @@ import { DB_NAME, reset_database, table } from '../modules/database';
 import { shopify_admin_api } from '../modules/shopify_admin_api';
 import { AmazonAction } from '../modules/core/amazon_action';
 import { amazon_choice_fn } from './AmazonChoice';
-import { config_editor_fn } from './ConfigEditor';
 
 /**
  * 其他操作按钮组件 —— 提供下拉菜单形式的辅助操作集合。
@@ -18,7 +17,6 @@ import { config_editor_fn } from './ConfigEditor';
  * - 打开数据库文件
  * - 重置数据库
  * - 打开临时文件夹
- * - 配置管理
  *
  * @param children - 按钮内容
  * @param assign_skus - 当前已指定的 SKU 列表（用于筛选操作范围）
@@ -46,10 +44,6 @@ export const OtherActionButton: FC<{children: ReactNode, assign_skus: string[], 
                     {
                         key: 'open_web_cache_data_file',
                         label: '打开web_cache_data文件',
-                    },
-                    {
-                        key: 'open_config_editor',
-                        label: '配置管理',
                     },
                     {
                         key: 'reset_db',
@@ -88,9 +82,6 @@ export const OtherActionButton: FC<{children: ReactNode, assign_skus: string[], 
                             }
                             else if (key === 'open_amazon_choice') {
                                 await amazon_choice_fn();
-                            }
-                            else if (key === 'open_config_editor') {
-                                await config_editor_fn();
                             }
                             else if (key === 'check_low_price') {
                                 const log = LogOrErrorSet.get_instance();

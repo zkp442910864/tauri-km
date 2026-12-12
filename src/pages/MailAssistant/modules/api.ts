@@ -32,6 +32,7 @@ export const get_config = () => invoke<MailAssistantConfig>('mail_get_config');
 export const save_config = (config: MailAssistantConfig) => invoke<MailAssistantConfig>('mail_save_config', { config, });
 export const get_bridge_status = () => invoke<BridgeStatus>('mail_bridge_status');
 export const restart_bridge = () => invoke<BridgeStatus>('mail_bridge_restart');
+export const list_ai_models = (ai: MailAssistantConfig['ai']) => invoke<string[]>('mail_ai_models', { ai, });
 export const test_ai = () => invoke<{ ok: boolean; model: string }>('mail_ai_test');
 export const query_records = (params: {
     email: string;

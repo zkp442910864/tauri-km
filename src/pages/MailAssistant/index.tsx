@@ -1,3 +1,4 @@
+import { defaultRecordSearch } from '@/pages/MailAssistant/modules/recordSearch';
 import { useStateExtend } from '@/hooks';
 import { log_error } from '@/utils';
 import { Alert, Badge, Button, Space, Tabs, Tag, Typography, message } from 'antd';
@@ -11,7 +12,7 @@ import type {
     TencentDocSyncRecord
 } from '@shared/mail/types';
 import { AccountsPanel } from './components/AccountsPanel';
-import { AiConfigPanel } from './components/AiConfigPanel';
+import { Link } from 'react-router';
 import { PromptCenterPanel } from './components/PromptCenterPanel';
 import { RecordsPanel } from './components/RecordsPanel';
 import { ReplyQueuePanel } from './components/ReplyQueuePanel';
@@ -49,13 +50,7 @@ const MailAssistant = () => {
         queue_loading: false,
         tencent_loaded: false,
         tencent_loading: false,
-        search: {
-            email: '',
-            order_no: '',
-            phone: '',
-            start_at: null as number | null,
-            end_at: null as number | null,
-        },
+        search: defaultRecordSearch(),
     });
 
     const notify = useCallback((content: string, error = false) => {
@@ -225,6 +220,7 @@ const MailAssistant = () => {
                         }
                     </Space>
                     <Space>
+                        <Link to="/Settings?tab=ai">AI 与高级配置</Link>
                         <Button size="small" loading={state.restarting} onClick={() => void restart_bridge()}>重启 Bridge</Button>
                         <Button size="small" loading={state.loading} onClick={() => void refresh_config()}>刷新状态</Button>
                     </Space>
@@ -250,11 +246,6 @@ const MailAssistant = () => {
                             key: 'accounts',
                             label: `账号与浏览器 (${state.config.accounts.length})`,
                             children: <AccountsPanel config={state.config} onSave={save} onNotify={notify} />,
-                        },
-                        {
-                            key: 'ai',
-                            label: 'AI 与高级配置',
-                            children: <AiConfigPanel config={state.config} onSave={save} onNotify={notify} />,
                         },
                         {
                             key: 'prompts',
@@ -295,10 +286,8 @@ const MailAssistant = () => {
                             children: <TencentDocsPanel
                                 active={state.active_tab === 'tencent'}
                                 records={state.records}
-                                config={state.config}
                                 syncs={state.tencent_syncs}
                                 loading={state.tencent_loading}
-                                onSaveConfig={save}
                                 onRefreshSyncs={refresh_tencent_syncs}
                                 onImportedQueue={(result, dateKey) => notify_import_result(`腾讯文档 (${dateKey}) 导入`, result)}
                                 onNotify={notify}

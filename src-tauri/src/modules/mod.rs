@@ -12,16 +12,14 @@ mod common_mod;
 mod log_mod;
 pub mod mail;
 mod other_model;
+pub mod shopify_auth;
 pub mod shopify_mod;
 
 use common_mod::{click_point, start_browser};
 use headless_chrome::protocol::cdp::Page;
 use log_mod::{push_web_log, WebLog};
 use other_model::Response;
-use tauri::async_runtime::spawn_blocking;
 use tauri::command;
-use tauri::http::HeaderMap;
-use tauri::http::HeaderValue;
 use tauri::AppHandle;
 use tauri::Manager;
 use tokio::task;
@@ -107,52 +105,4 @@ pub async fn custom_test(app: AppHandle) -> String {
     let val = app.path().app_local_data_dir();
 
     val.unwrap().to_string_lossy().to_string()
-}
-
-/// Tauri 命令：代理 Shopify Admin GraphQL API 请求。
-///
-/// 通过 Rust 端 `reqwest` 发送 GraphQL 请求，避免前端直接暴露 access_token。
-///
-/// # 参数
-/// - `json`: GraphQL 查询/变更的 JSON 字符串
-/// - `access_token`: Shopify Admin API 访问令牌
-/// - `api_version`: API 版本号（如 `2024-10`）
-/// - `store_domain`: Shopify 店铺域名
-#[command]
-pub async fn take_graphql_client(
-    json: String,
-    access_token: String,
-    api_version: String,
-    store_domain: String,
-) -> Result<String, String> {
-    let result = spawn_blocking(move || {
-        let client = reqwest::blocking::Client::new();
-        let mut headers = HeaderMap::new();
-        headers.insert("Content-Type", HeaderValue::from_static("application/json"));
-        headers.insert(
-            "X-Shopify-Access-Token",
-            HeaderValue::from_str(&access_token).unwrap(),
-        );
-
-        let res = client
-            .post(format!(
-                "{}/admin/api/{}/graphql.json",
-                store_domain, api_version
-            ))
-            .headers(headers)
-            .body(json)
-            .send()
-            .unwrap();
-
-        res.json::<serde_json::Value>().unwrap()
-    })
-    .await;
-
-    match result {
-        Ok(data) => Response::new_result(1, Some(data), None),
-        Err(e) => {
-            let msg = format!("异步任务失败: {}", e);
-            Response::<String>::new_result(0, None, Some(msg))
-        }
-    }
 }

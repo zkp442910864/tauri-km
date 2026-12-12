@@ -1,3 +1,4 @@
+import { defaultRecordSearch, type RecordSearch } from '@/pages/MailAssistant/modules/recordSearch';
 import { useStateExtend } from '@/hooks';
 import { confirm, log_error } from '@/utils';
 import { Button, Card, DatePicker, Empty, Form, Input, Modal, Popconfirm, Space, Table, Tag, Typography } from 'antd';
@@ -28,7 +29,7 @@ const TIME_PRESETS: Array<{ key: TimePresetKey; label: string }> = [
 
 interface RecordsPanelProps {
     records: CustomerMailRecord[];
-    search: { email: string; order_no: string; phone: string; start_at: number | null; end_at: number | null };
+    search: RecordSearch;
     onSearchChange: (patch: Partial<RecordsPanelProps['search']>) => void;
     onRefresh: () => Promise<void>;
     onImportExcel: () => Promise<void>;
@@ -71,7 +72,9 @@ export const RecordsPanel = ({ records, search, onSearchChange, onRefresh, onImp
     const picker_value: [Dayjs, Dayjs] | null = search.start_at !== null && search.end_at !== null
         ? [dayjs(search.start_at), dayjs(search.end_at),]
         : null;
-    const has_filters = Boolean(search.email || search.order_no || search.phone || search.start_at !== null || search.end_at !== null);
+    const today = defaultRecordSearch();
+    const has_filters = Boolean(search.email || search.order_no || search.phone ||
+        search.start_at !== today.start_at || search.end_at !== today.end_at);
 
     const save_edit = async () => {
         const record = state.editing;
@@ -226,7 +229,7 @@ export const RecordsPanel = ({ records, search, onSearchChange, onRefresh, onImp
                 {has_filters &&
                     <Button
                         onClick={() => {
-                            onSearchChange({ email: '', order_no: '', phone: '', start_at: null, end_at: null, });
+                            onSearchChange(defaultRecordSearch());
                             setTimeout(() => void load(), 0);
                         }}
                     >

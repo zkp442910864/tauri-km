@@ -1,5 +1,5 @@
-import { IConfig } from './types/index.type';
-import { store } from './store';
+import { IConfig } from '@/pages/Home/modules/types/index.type';
+import { saveShopifyConfig } from '@/pages/Home/modules/store';
 
 /** 已写入的键缓存，用于一次性写入校验 */
 const cache: string[] = [];
@@ -8,6 +8,8 @@ const cache: string[] = [];
 const default_config: IConfig = {
     name: 'chonchow',
     config: {
+        client_id: '',
+        client_secret: '',
         access_token: '',
         api_version: '',
         store_domain: '',
@@ -53,37 +55,9 @@ export const GLOBAL_DATA = new Proxy<typeof base>(base, {
     },
 });
 
-/**
- * 更新当前店铺配置 —— 同步更新 GLOBAL_DATA 和 Tauri Store。
- *
- * 用于配置弹窗保存时调用，会同时：
- * 1. 更新内存中的 `GLOBAL_DATA.CURRENT_STORE`
- * 2. 更新 Tauri Store 中的 `configs` 数组（按 name 匹配替换）
- *
- * @param new_config - 新的配置对象（完整的 IConfig）
- *
- * @example
- * ```ts
- * await update_current_config({
- *   name: 'chonchow',
- *   config: { access_token: 'xxx', ... },
- * });
- * ```
- */
+/** 先持久化，再更新共享引用，避免新密钥进入全局状态。 */
 export const update_current_config = async (new_config: IConfig) => {
-    // 更新内存中的配置 —— 使用 Object.assign 保持引用不变，
-    // 确保 ShopifyAdminApi 等持有旧引用的单例也能看到最新值
-    base.CURRENT_STORE.name = new_config.name;
-    Object.assign(base.CURRENT_STORE.config, new_config.config);
-
-    // 同步更新 Tauri Store 中的 configs 数组
-    const configs = await store.get_val<IConfig[]>('configs') ?? [];
-    const index = configs.findIndex(ii => ii.name === new_config.name);
-    if (index >= 0) {
-        configs[index] = new_config;
-    }
-    else {
-        configs.push(new_config);
-    }
-    await store.set_val('configs', configs);
+    const saved = await saveShopifyConfig(new_config);
+    Object.assign(base.CURRENT_STORE.config, saved);
+    return saved;
 };

@@ -160,6 +160,8 @@ interface IAmazonDomainItem {
 interface IConfig {
     name: string;
     config: {
+        client_id: string,
+        client_secret: string,
         access_token: string,
         api_version: string,
         store_domain: string,

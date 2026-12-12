@@ -74,6 +74,12 @@ pub async fn mail_bridge_restart(app: AppHandle) -> Result<types::BridgeStatus, 
 }
 
 #[command]
+pub async fn mail_ai_models(mut ai: types::MailAiConfig) -> Result<Vec<String>, String> {
+    config::resolve_ai(&mut ai, &config::get_config()?.ai)?;
+    ai::list_models(&ai).await
+}
+
+#[command]
 pub async fn mail_ai_test() -> Result<Value, String> {
     ai::test_connection().await
 }

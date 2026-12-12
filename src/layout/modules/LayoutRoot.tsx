@@ -1,25 +1,53 @@
 import { NavLink, Outlet } from 'react-router';
+import { Badge } from 'antd';
+import { useEffect } from 'react';
+import { useStateExtend } from '@/hooks';
+import { useShop } from '@/store/shop';
+import { configured, pending } from '@/pages/ShopifyAdmin/orders';
+import { log_error } from '@/utils';
 
-/**
- * 应用布局根组件。
- *
- * 作为路由树的中间层，提供统一的布局容器。
- * 当前仅渲染 `<Outlet />`（子路由出口），预留了导航栏等扩展位置。
- * 通过 UnoCSS 原子类名控制布局样式。
- */
-export const LayoutRoot = () => {
+const links = [
+    ['/Home', '商品同步',], ['/MailAssistant', '邮件 AI 助手',],
+    ['/ShopifyAdmin', 'Shopify 后台',], ['/Settings', '配置',],
+];
 
-    return (
-        <>
-            <div className="flex un-gap-16px p-x-20 p-y-10 un-border-b un-border-gray-200 un-bg-white">
-                <NavLink to="/Home" className={({ isActive, }) => isActive ? 'un-color-blue-600 un-font-bold' : 'un-color-gray-600'}>
-                    商品同步
-                </NavLink>
-                <NavLink to="/MailAssistant" className={({ isActive, }) => isActive ? 'un-color-blue-600 un-font-bold' : 'un-color-gray-600'}>
-                    邮件 AI 助手
-                </NavLink>
-            </div>
-            <Outlet />
-        </>
-    );
+const PendingBadge = () => {
+    const { revision, refresh, } = useShop();
+    const [count, setCount,] = useStateExtend('');
+    useEffect(() => {
+        let active = true;
+        void setCount('');
+        if (!configured()) return;
+        const sync = async () => {
+            try {
+                const value = await pending();
+                if (active) void setCount(value);
+            }
+            catch {
+                if (active) {
+                    log_error.save_error('待发货数量读取失败');
+                    void setCount('!');
+                }
+            }
+        };
+        void Promise.resolve().then(() => active ? sync() : undefined);
+        const timer = setInterval(() => void sync(), 300000);
+        return () => {
+            active = false;
+            clearInterval(timer);
+        };
+    }, [revision, refresh, setCount,]);
+    return count && count !== '0' ? <Badge className="un-ml-6px" size="small" count={count} title={count === '!' ? '待发货数量读取失败，请检查订单权限' : '待发货'} /> : null;
 };
+
+export const LayoutRoot = () =>
+    <>
+        <nav className="un-flex un-items-center un-gap-20px p-x-20 p-y-10 un-border-b un-border-gray-200 un-bg-white">
+            {links.map(([path, label,]) => <NavLink key={path} to={path}
+                className={({ isActive, }) => isActive ? 'un-color-blue-600 un-font-bold' : 'un-color-gray-600'}>
+                {label}{path === '/ShopifyAdmin' && <PendingBadge />}
+            </NavLink>)}
+        </nav>
+        <Outlet />
+    </>
+;

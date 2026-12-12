@@ -1,12 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { LogOrErrorSet } from '@/utils';
-import { GLOBAL_DATA } from '../global_data';
+import { GLOBAL_DATA } from '@/pages/Home/modules/global_data';
 
 /**
  * Shopify Admin GraphQL API 封装（单例）。
  *
  * 通过 Tauri `invoke` 调用 Rust 端的 `take_graphql_client` 命令发送 GraphQL 请求。
- * 自动注入当前店铺的 access_token、api_version、store_domain 配置。
+ * Rust 根据店铺名读取配置并选择认证方式。
  *
  * 主要方法：
  * - `get_data<T>` —— 通用 GraphQL 查询
@@ -37,9 +37,7 @@ class ShopifyAdminApi {
                 query: query,
                 variables,
             }),
-            accessToken: this.current_store.config.access_token,
-            apiVersion: this.current_store.config.api_version,
-            storeDomain: this.current_store.config.store_domain,
+            name: this.current_store.name,
         });
         const json = JSON.parse(res) as ITauriResponse<T>;
         // console.log(json.data);

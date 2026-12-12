@@ -1,4 +1,4 @@
-use super::types::{public_config, MailAssistantConfig, MailPromptHistoryItem, MailPromptKind};
+use super::types::{mask_api_key, public_config, MailAiConfig, MailAssistantConfig, MailPromptHistoryItem, MailPromptKind};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Wry};
@@ -46,6 +46,21 @@ pub fn public_config_value() -> Result<Value, String> {
     serde_json::to_value(public_config(&config)).map_err(|err| err.to_string())
 }
 
+pub fn resolve_ai(next: &mut MailAiConfig, current: &MailAiConfig) -> Result<(), String> {
+    next.base_url = next.base_url.trim().trim_end_matches('/').to_owned();
+    next.model = next.model.trim().to_owned();
+    next.api_key = next.api_key.trim().to_owned();
+    if next.api_key.contains("****") {
+        if next.api_key != mask_api_key(&current.api_key)
+            || next.base_url != current.base_url.trim().trim_end_matches('/')
+        {
+            return Err("AI 地址或密钥已变更，请重新输入 API Key 或清空后继续".into());
+        }
+        next.api_key = current.api_key.clone();
+    }
+    Ok(())
+}
+
 pub fn save_config(
     app: &AppHandle,
     value: Value,
@@ -53,9 +68,7 @@ pub fn save_config(
     let mut next: MailAssistantConfig = serde_json::from_value(value).map_err(|err| format!("配置格式错误: {}", err))?;
     let state = state()?;
     let current = get_config()?;
-    if next.ai.api_key.is_empty() || next.ai.api_key.contains("****") {
-        next.ai.api_key = current.ai.api_key;
-    }
+    resolve_ai(&mut next.ai, &current.ai)?;
     if next.tencent_docs.client_secret.is_empty() || next.tencent_docs.client_secret.contains("****") {
         next.tencent_docs.client_secret = current.tencent_docs.client_secret;
     }

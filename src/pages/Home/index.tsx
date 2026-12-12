@@ -9,46 +9,10 @@ import { RenderCode } from './components/RenderCode';
 import { RenderLogs } from './components/RenderLogs';
 import { ResultData } from './components/ResultData';
 import { SyncEngine, SyncResult } from './modules/core/sync_engine';
-import { AwaitComponent } from '@/components/AwaitComponent';
-import { init_shopify_admin_api } from './modules/shopify_admin_api';
-import { store } from './modules/store';
-import { TestButton } from './components/TestButton';
-import { OtherActionButton } from './components/OtherActionButton';
-import { IConfig } from './modules/types/index.type';
-import { GLOBAL_DATA } from './modules/global_data';
-import { bootstrap } from '@/bootstrap';
-
-/**
- * 应用初始化流程 —— 加载配置、初始化数据库和 Shopify API。
- *
- * 流程：
- * 1. 从 Tauri Store 读取配置列表，若无则使用默认空配置并写入 Store
- * 2. 初始化数据库（创建表结构）
- * 3. 初始化 Shopify Admin API（设置 access_token 和 store_url）
- * 4. 将配置写入 GLOBAL_DATA（一次性写入，后续通过配置弹窗修改）
- *
- * 用户可通过「其他 → 配置管理」手动编辑配置，保存后实时生效。
- */
-const init_promise = (async () => {
-    const confirm_config_data = async () => {
-        let record_data = await store.get_val<IConfig[]>('configs');
-        if (!record_data) {
-            // 首次启动无配置，使用默认空配置并持久化
-            record_data = [GLOBAL_DATA.CURRENT_STORE,];
-            await store.set_val('configs', record_data);
-        }
-
-        const current = record_data.find(ii => ii.name === GLOBAL_DATA.CURRENT_STORE.name);
-        if (current) {
-            GLOBAL_DATA.CURRENT_STORE = current;
-            console.log(current);
-        }
-    };
-
-    await bootstrap();
-    await confirm_config_data();
-    init_shopify_admin_api();
-})();
+import { useShop } from '@/store/shop';
+import { OtherActionButton } from '@/pages/Home/components/OtherActionButton';
+import { TestButton } from '@/pages/Home/components/TestButton';
+import { GLOBAL_DATA } from '@/pages/Home/modules/global_data';
 
 /**
  * Home 页面主组件 —— 应用的核心工作台。
@@ -62,6 +26,7 @@ const init_promise = (async () => {
  * - 辅助操作：OtherActionButton 提供数据库管理、文件操作等
  */
 const HomeInline = () => {
+    useShop(state => state.revision);
 
     const [, update,] = useStateExtend({});
     const [assign_skus, set_assign_skus,] = useCacheValue('assign_skus', '');
@@ -189,8 +154,4 @@ const HomeInline = () => {
     );
 };
 
-const Home = () => {
-    return <AwaitComponent promise={init_promise}><HomeInline/></AwaitComponent>;
-};
-
-export default Home;
+export default HomeInline;
