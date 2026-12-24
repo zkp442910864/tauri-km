@@ -153,6 +153,13 @@ pub struct CustomerMailSnapshot {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailAttachment {
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MailFieldConflict {
     pub field: String,
@@ -194,6 +201,8 @@ pub struct UpsertInput {
     #[serde(default)]
     pub snapshot_body: Option<String>,
     pub snapshot_url: Option<String>,
+    #[serde(default)]
+    pub snapshot_attachments: Option<Vec<MailAttachment>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -339,6 +348,56 @@ pub fn normalize_optional(value: Option<&str>) -> Option<String> {
     value
         .map(|item| item.trim().to_string())
         .filter(|item| !item.is_empty())
+}
+
+pub fn normalize_attachment_url(url: Option<&str>) -> Option<String> {
+    let trimmed = url?.trim();
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn normalize_attachments(items: Option<&[MailAttachment]>) -> Vec<MailAttachment> {
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    let mut out: Vec<MailAttachment> = Vec::new();
+    for item in items {
+        let url = normalize_attachment_url(item.url.as_deref());
+        let raw_name = item.name.trim();
+        let name = if raw_name.is_empty() {
+            url.clone().unwrap_or_default()
+        } else {
+            raw_name.to_string()
+        };
+        if name.is_empty() && url.is_none() {
+            continue;
+        }
+        if let Some(existing) = out.iter_mut().find(|prev| match (&prev.url, &url) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => prev.name == name,
+            _ => false,
+        }) {
+            if existing.name.is_empty() && !name.is_empty() {
+                existing.name = name;
+            }
+            continue;
+        }
+        out.push(MailAttachment { name, url });
+    }
+    out
+}
+
+pub fn parse_snapshot_attachments(extracted_json: &str) -> Vec<MailAttachment> {
+    let parsed = serde_json::from_str::<serde_json::Value>(extracted_json).ok();
+    let raw_items = parsed
+        .as_ref()
+        .and_then(|value| value.get("attachments"))
+        .cloned()
+        .and_then(|value| serde_json::from_value::<Vec<MailAttachment>>(value).ok());
+    normalize_attachments(raw_items.as_deref())
 }
 
 pub fn validate_record(input: &UpsertInput) -> Result<(), String> {

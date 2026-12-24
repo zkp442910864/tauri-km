@@ -1,4 +1,5 @@
 import { DEFAULT_SYSTEM_SENDERS } from '@shared/mail/constants';
+import type { MailAttachment } from '@shared/mail/types';
 
 export interface MailContext {
     mail_url?: string;
@@ -10,6 +11,7 @@ export interface MailContext {
     is_contact_form: boolean;
     recipient_is_system: boolean;
     manual_text: string;
+    attachments: MailAttachment[];
 }
 
 export interface InsertReplyOptions {
@@ -64,9 +66,10 @@ export interface MailSiteAdapter {
 const default_selectors: Record<string, string> = {
     subject: '[data-testid="subject-with-tags"], [data-testid="mail-subject"], .mail-subject, h1.subject, .subject',
     sender: '[data-testid="mail-detail-card-v2-header"], [data-testid="mail-sender"], .mail-sender, .sender, [email]',
-    body: '[data-testid="mail-detail-card-v2-container"] iframe.e_iframe, iframe.e_iframe, [data-testid="mail-body"], .mail-body, .mail-content, .content',
+    body: '[data-testid="mail-detail-card-v2-container"] iframe.e_iframe, [data-testid="mail-detail-card-v2-container"] [data-testid="mail-body-plain-text-renderer"], iframe.e_iframe, [data-testid="mail-body-plain-text-renderer"], [data-testid="mail-body"], .mail-body, .mail-content, .content',
     reply: '.rooster-editor-content[contenteditable="true"], [contenteditable="true"], iframe',
     recipient: '[data-testid="mail-recipient-summary-v2"], [data-testid="recipient"], .recipient, [data-field="to"]',
+    attachments: '[data-testid="mail-detail-card-v2-container"] [data-testid*="attachment-item"], [data-testid="mail-detail-card-v2-container"] [data-testid*="attachment-card"], [data-testid*="mail-attachment-item"], .mail-attachment-item, .attachment-item',
     search_input: '[data-testid*="search"] input, input[data-testid*="search"], input[type="search"], input[placeholder*="搜索邮件"], input[placeholder*="搜索"], input[aria-label*="搜索"], input[placeholder*="Search" i], input[aria-label*="Search" i]',
     search_button: '[data-testid*="search-btn"], [data-testid*="search-submit"], [data-testid*="search"] button[type="submit"]',
 };
@@ -95,6 +98,89 @@ const pick_text = (selector: string) => {
         }
     }
     return '';
+};
+
+const normalize_http_url = (raw?: string | null): string | null => {
+    const trimmed = (raw ?? '').trim();
+    if (!trimmed) return null;
+    try {
+        const parsed = new URL(trimmed, location.href);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+    }
+    catch {
+        return null;
+    }
+};
+
+const add_attachment = (list: MailAttachment[], raw_name: string, raw_url?: string | null) => {
+    const url = normalize_http_url(raw_url);
+    const name = raw_name.replace(/\s+/g, ' ').trim() || url || '';
+    if (!name && !url) return;
+    const existing = list.find((item) => (url ? item.url === url : !item.url && item.name === name));
+    if (existing) {
+        if ((!existing.name || existing.name === existing.url) && name && name !== url) {
+            existing.name = name;
+        }
+        return;
+    }
+    list.push({ name, url, });
+};
+
+const extract_chips_from_root = (root: Document | Element, list: MailAttachment[]) => {
+    root.querySelectorAll('.gmail_chip, .gmail_drive_chip').forEach((chip) => {
+        const anchors = Array.from(chip.querySelectorAll<HTMLAnchorElement>('a[href]'));
+        const href = anchors.map((anchor) => normalize_http_url(anchor.getAttribute('href') || anchor.href)).find(Boolean) ?? null;
+        const anchor_name = anchors
+            .map((anchor) => (anchor.textContent ?? '').replace(/\s+/g, ' ').trim())
+            .find(Boolean) ?? '';
+        const title_name = (chip.querySelector('[title="file_name"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+        const fallback_name = chip instanceof HTMLElement
+            ? (chip.innerText || chip.textContent || '').replace(/\s+/g, ' ').trim()
+            : '';
+        add_attachment(list, anchor_name || title_name || fallback_name, href);
+    });
+};
+
+const extract_attachments = (selectors: Record<string, string>): MailAttachment[] => {
+    const list: MailAttachment[] = [];
+    const body_selector = selectors.body || default_selectors.body;
+    for (const element of Array.from(document.querySelectorAll(body_selector))) {
+        if (element instanceof HTMLElement && !is_visible(element)) continue;
+        if (element instanceof HTMLIFrameElement) {
+            try {
+                if (element.contentDocument) {
+                    extract_chips_from_root(element.contentDocument, list);
+                }
+            }
+            catch {
+                // ignore inaccessible iframe
+            }
+        }
+        else {
+            extract_chips_from_root(element, list);
+        }
+    }
+
+    const attachment_selector = selectors.attachments || default_selectors.attachments;
+    const attachment_nodes = Array.from(document.querySelectorAll<HTMLElement>(attachment_selector))
+        .filter((el) => is_visible(el) && !el.closest('iframe') && !el.matches('button, [role="button"], [data-testid*="download"], [data-testid*="preview"]'));
+    const leaf_nodes = attachment_nodes.filter(
+        (el) => !attachment_nodes.some((other) => other !== el && el.contains(other))
+    );
+    for (const node of leaf_nodes) {
+        const anchor = node.querySelector<HTMLAnchorElement>('a[href]');
+        const href = normalize_http_url(anchor?.getAttribute('href') || anchor?.href);
+        const attr_name = node.getAttribute('data-file-name')
+            || node.getAttribute('title')
+            || node.querySelector<HTMLElement>('[title]')?.getAttribute('title')
+            || '';
+        const raw_text = (node.innerText || node.textContent || '')
+            .replace(/\b(下载|预览|转存|查看|打开|download|preview)\b/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        add_attachment(list, attr_name || raw_text, href);
+    }
+    return list;
 };
 
 const pick_sender_text = (selector: string) => {
@@ -324,7 +410,7 @@ const active_mail_url = () => {
     if (selected.length && !selected.some((row) => row.dataset.mailId === id)) return undefined;
     const url = new URL(location.href);
     for (const key of Array.from(url.searchParams.keys())) {
-        if (!['keyword', 'locateMailId', 'usedFilterKeys',].includes(key)) url.searchParams.delete(key);
+        if (!['keyword', 'chatList', 'locateMailId', 'usedFilterKeys',].includes(key)) url.searchParams.delete(key);
     }
     url.hash = '';
     return url.href;
@@ -472,7 +558,8 @@ export class AliyunMailAdapter implements MailSiteAdapter {
         const subject = pick_text(selectors.subject).replace(/\s*添加标签\s*$/u, '').trim();
         const sender_text = pick_sender_text(selectors.sender);
         const picked_body = pick_text(selectors.body);
-        const body_detected = Boolean(picked_body);
+        const attachments = extract_attachments(selectors);
+        const body_detected = Boolean(picked_body) || attachments.length > 0;
         const body = picked_body;
         const recipient = pick_text(selectors.recipient);
         const system = system_senders.length ? system_senders : DEFAULT_SYSTEM_SENDERS;
@@ -500,6 +587,7 @@ export class AliyunMailAdapter implements MailSiteAdapter {
             is_contact_form,
             recipient_is_system,
             manual_text: '',
+            attachments,
         };
     }
 

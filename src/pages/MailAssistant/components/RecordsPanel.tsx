@@ -1,10 +1,11 @@
 import { defaultRecordSearch, type RecordSearch } from '@/pages/MailAssistant/modules/recordSearch';
 import { useStateExtend } from '@/hooks';
 import { confirm, log_error } from '@/utils';
+import { open } from '@tauri-apps/plugin-shell';
 import { Button, Card, DatePicker, Empty, Form, Input, Modal, Popconfirm, Space, Table, Tag, Typography } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useCallback, useRef } from 'react';
-import type { CustomerMailRecord, CustomerMailSnapshot } from '@shared/mail/types';
+import type { CustomerMailRecord, CustomerMailSnapshot, MailAttachment } from '@shared/mail/types';
 import { validate_mail_record } from '@shared/mail/validation';
 import * as api from '../modules/api';
 
@@ -26,6 +27,25 @@ const TIME_PRESETS: Array<{ key: TimePresetKey; label: string }> = [
     { key: 'yesterday', label: '昨天', },
     { key: 'last7days', label: '近七天', },
 ];
+
+const parse_snapshot_attachments = (extracted_json: string): MailAttachment[] => {
+    try {
+        const parsed = JSON.parse(extracted_json) as { attachments?: unknown };
+        if (!Array.isArray(parsed?.attachments)) return [];
+        return parsed.attachments
+            .filter((item): item is MailAttachment =>
+                Boolean(item && typeof item === 'object' && typeof (item as MailAttachment).name === 'string')
+            )
+            .map((item) => ({
+                name: item.name.trim(),
+                url: typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim()) ? item.url.trim() : null,
+            }))
+            .filter((item) => Boolean(item.name || item.url));
+    }
+    catch {
+        return [];
+    }
+};
 
 interface RecordsPanelProps {
     records: CustomerMailRecord[];
@@ -304,23 +324,47 @@ export const RecordsPanel = ({ records, search, onSearchChange, onRefresh, onImp
                         <Empty description="暂无该台账的邮件快照" />
                         :
                         <Space direction="vertical" className="un-w-100%" size={12}>
-                            {state.snapshots.map((item) =>
-                                <Card
-                                    key={item.id}
-                                    size="small"
-                                    title={item.subject || '无主题'}
-                                    extra={<Typography.Text type="secondary">{new Date(item.created_at).toLocaleString()}</Typography.Text>}
-                                >
-                                    {item.sender &&
-                                        <Typography.Paragraph type="secondary" className="!m-b-8">
-                                            发件人：{item.sender}
-                                        </Typography.Paragraph>
-                                    }
-                                    <pre className="whitespace-pre-wrap break-words bg-[#f9fafb] border border-solid border-[#e5e7eb] rounded-6px p-10px max-h-260px overflow-y-auto m-0 text-12px">
-                                        {item.body}
-                                    </pre>
-                                </Card>
-                            )}
+                            {state.snapshots.map((item) => {
+                                const attachments = parse_snapshot_attachments(item.extracted_json);
+                                return (
+                                    <Card
+                                        key={item.id}
+                                        size="small"
+                                        title={item.subject || '无主题'}
+                                        extra={<Typography.Text type="secondary">{new Date(item.created_at).toLocaleString()}</Typography.Text>}
+                                    >
+                                        {item.sender &&
+                                            <Typography.Paragraph type="secondary" className="!m-b-8">
+                                                发件人：{item.sender}
+                                            </Typography.Paragraph>
+                                        }
+                                        {attachments.length > 0 &&
+                                            <Space wrap size={6} className="m-b-8">
+                                                <Typography.Text type="secondary">附件：</Typography.Text>
+                                                {attachments.map((att, idx) =>
+                                                    att.url ?
+                                                        <Button
+                                                            key={`${att.url}-${idx}`}
+                                                            type="link"
+                                                            size="small"
+                                                            className="!p-0 !h-auto"
+                                                            onClick={() => void open(att.url!)}
+                                                        >
+                                                            {att.name || att.url}
+                                                        </Button>
+                                                        :
+                                                        <Tag key={`${att.name}-${idx}`} className="!m-0">
+                                                            {att.name}
+                                                        </Tag>
+                                                )}
+                                            </Space>
+                                        }
+                                        <pre className="whitespace-pre-wrap break-words bg-[#f9fafb] border border-solid border-[#e5e7eb] rounded-6px p-10px max-h-260px overflow-y-auto m-0 text-12px">
+                                            {item.body}
+                                        </pre>
+                                    </Card>
+                                );
+                            })}
                         </Space>
                 }
             </Modal>

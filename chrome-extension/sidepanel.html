@@ -131,6 +131,15 @@
         details.fold[open] summary::before { transform: rotate(90deg); }
         .checkbox-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #374151; margin: 4px 0 10px; cursor: pointer; }
         .checkbox-row input { width: auto; margin: 0; }
+        .attachment-list { display: flex; flex-wrap: wrap; gap: 6px; }
+        .attachment-item {
+            display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+            padding: 3px 8px; border-radius: 6px; font-size: 12px;
+            background: #f3f4f6; border: 1px solid #e5e7eb; color: var(--text);
+            text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        a.attachment-item { background: #eff6ff; border-color: #bfdbfe; color: var(--primary); }
+        a.attachment-item:hover { background: #dbeafe; }
     </style>
 </head>
 <body>

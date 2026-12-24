@@ -332,7 +332,7 @@ async fn api_reply(headers: HeaderMap, Json(body): Json<Value>) -> Response {
 }
 
 fn extract_schema() -> &'static str {
-    "输出字段: customer_email, customer_name, order_no, phone, address, summary, source_subject, append_summary。规则：1) 联系表单（contact form）邮件允许正常摘录与录入，主要处理表单中的 Comment 内容以及后续邮件往来正文；2) customer_email、customer_name 可结合表单头部 Email/Name 补全；3) order_no（去掉前导 #）、address、phone、summary 均优先从表单 Comment 与客户邮件正文中提取；4) phone（联系电话）必须以表单 Comment 或客户邮件正文中实际提供的电话为准（优先取最新内容，保持原文格式），排除表单头部 Phone Number 字段，若 Comment 与邮件正文中均未提供电话则返回 null；5) summary 必须使用简明中文概括客户问题、诉求与关键信息，不得为空。"
+    "输出字段: customer_email, customer_name, order_no, phone, address, summary, source_subject, append_summary。规则：1) 联系表单（contact form）邮件允许正常摘录与录入，主要处理表单中的 Comment 内容以及后续邮件往来正文；2) customer_email、customer_name 可结合表单头部 Email/Name 补全；3) order_no（去掉前导 #）、address、phone、summary 均优先从表单 Comment 与客户邮件正文中提取；4) phone（联系电话）必须以表单 Comment 或客户邮件正文中实际提供的电话为准（优先取最新内容，保持原文格式），排除表单头部 Phone Number 字段，若 Comment 与邮件正文中均未提供电话则返回 null；5) summary 必须使用简明中文概括客户问题、诉求与关键信息，不得为空；6) 若 mail_context 包含 attachments（附件或网盘文件），可在 summary 中简要提及附件名称，无需在 summary 中粘贴完整长链接。"
 }
 
 async fn api_extract(headers: HeaderMap, Json(body): Json<Value>) -> Response {

@@ -1,4 +1,4 @@
-use super::types::{CustomerMailRecord, CustomerMailSnapshot};
+use super::types::{parse_snapshot_attachments, CustomerMailRecord, CustomerMailSnapshot};
 use calamine::{open_workbook_from_rs, Data, Reader, Xlsx};
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Workbook};
 use std::collections::HashMap;
@@ -243,7 +243,7 @@ pub fn build_linked_xlsx(
             .map_err(|err| err.to_string())?;
     }
     // 主表每条记录跨两行，逐行筛选或排序会拆散客户与快照。
-    let snap_headers = ["台账ID", "快照信息", "邮件原文"];
+    let snap_headers = ["台账ID", "快照信息", "邮件原文", "附件"];
     let mut snap_widths = vec![MIN_COL_WIDTH_PX; snap_headers.len()];
 
     let snap_sheet = workbook.add_worksheet();
@@ -267,6 +267,7 @@ pub fn build_linked_xlsx(
         let sender = snapshot.sender.as_deref().unwrap_or_default();
         let body = truncate_excel_cell(&snapshot.body);
         let created_at = format_timestamp_ms(snapshot.created_at, tz_offset_minutes);
+        let attachments = parse_snapshot_attachments(&snapshot.extracted_json);
 
         snap_sheet.write_number_with_format(row, 0, snapshot.record_id as f64, &cell_format).map_err(|err| err.to_string())?;
         let info = truncate_excel_cell(&format!(
@@ -275,6 +276,33 @@ pub fn build_linked_xlsx(
         ));
         snap_sheet.write_string_with_format(row, 1, &info, &cell_format).map_err(|err| err.to_string())?;
         snap_sheet.write_string_with_format(row, 2, &body, &cell_format).map_err(|err| err.to_string())?;
+
+        if attachments.is_empty() {
+            snap_sheet.write_string_with_format(row, 3, "", &cell_format).map_err(|err| err.to_string())?;
+        } else if attachments.len() == 1 {
+            if let Some(url) = attachments[0].url.as_deref() {
+                snap_sheet
+                    .write_url_with_options(row, 3, url, attachments[0].name.as_str(), url, Some(&link_format))
+                    .map_err(|err| err.to_string())?;
+                update_width(&mut snap_widths, 3, &attachments[0].name);
+            } else {
+                let text = truncate_excel_cell(&attachments[0].name);
+                snap_sheet.write_string_with_format(row, 3, &text, &cell_format).map_err(|err| err.to_string())?;
+                update_width(&mut snap_widths, 3, &text);
+            }
+        } else {
+            let formatted = attachments
+                .iter()
+                .map(|item| match item.url.as_deref() {
+                    Some(url) => format!("{}: {}", item.name, url),
+                    None => item.name.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let text = truncate_excel_cell(&formatted);
+            snap_sheet.write_string_with_format(row, 3, &text, &cell_format).map_err(|err| err.to_string())?;
+            update_width(&mut snap_widths, 3, &text);
+        }
 
         update_width(&mut snap_widths, 0, &record_id_str);
         update_width(&mut snap_widths, 1, &info);
@@ -481,17 +509,75 @@ mod tests {
         assert_eq!(cell_to_string(&range[(2, 2)]), "邮件快照：共 1 条（点击查看）");
 
         let snapshots = wb.worksheet_range("邮件快照").expect("snapshot sheet");
-        assert_eq!(snapshots.width(), 3);
+        assert_eq!(snapshots.width(), 4);
         assert_eq!(cell_to_string(&snapshots[(0, 1)]), "快照信息");
+        assert_eq!(cell_to_string(&snapshots[(0, 3)]), "附件");
         assert_eq!(cell_to_string(&snapshots[(1, 1)]), format!(
             "客户邮箱：buyer@example.com\n订单号：111-2222222-3333333\n邮件主题：New customer message\n发件人：mailer@shopify.com\n快照时间：{}",
             format_timestamp_ms(1_765_296_060_000, 480)
         ));
         assert_eq!(cell_to_string(&snapshots[(1, 2)]), "Hello, my keyboard flickers.");
+        assert_eq!(cell_to_string(&snapshots[(1, 3)]), "");
 
         let parsed = parse_import_xlsx(&bytes).expect("parse empty action");
         assert_eq!(parsed.rows.len(), 0);
         assert_eq!(parsed.skipped_empty_action, 1);
+    }
+
+    #[test]
+    fn exports_snapshot_attachments_column() {
+        let record = CustomerMailRecord {
+            id: 9,
+            account_id: "acc".into(),
+            customer_email: "video@example.com".into(),
+            customer_name: None,
+            order_no: None,
+            phone: None,
+            address: None,
+            summary: "附带视频".into(),
+            source_subject: Some("Video".into()),
+            created_at: 1_765_296_000_000,
+            updated_at: 1_765_296_060_000,
+        };
+        let single = CustomerMailSnapshot {
+            id: 1,
+            record_id: 9,
+            account_id: "acc".into(),
+            customer_email: "video@example.com".into(),
+            subject: Some("Video 1".into()),
+            sender: None,
+            body: "See attachment".into(),
+            extracted_json: serde_json::json!({
+                "attachments": [
+                    { "name": "1000002069.mp4", "url": "https://drive.google.com/file/d/abc/view" }
+                ]
+            }).to_string(),
+            created_at: 1_765_296_060_000,
+        };
+        let multi = CustomerMailSnapshot {
+            id: 2,
+            record_id: 9,
+            account_id: "acc".into(),
+            customer_email: "video@example.com".into(),
+            subject: Some("Video 2".into()),
+            sender: None,
+            body: "Two attachments".into(),
+            extracted_json: serde_json::json!({
+                "attachments": [
+                    { "name": "clip.mp4", "url": "https://drive.google.com/file/d/xyz/view" },
+                    { "name": "invoice.pdf", "url": null }
+                ]
+            }).to_string(),
+            created_at: 1_765_296_070_000,
+        };
+        let bytes = build_records_xlsx(&[record], &[single, multi], 480).expect("xlsx");
+        let mut wb: Xlsx<_> = open_workbook_from_rs(Cursor::new(bytes)).expect("read xlsx");
+        let snapshots = wb.worksheet_range("邮件快照").expect("snapshot sheet");
+        assert_eq!(cell_to_string(&snapshots[(1, 3)]), "1000002069.mp4");
+        assert_eq!(
+            cell_to_string(&snapshots[(2, 3)]),
+            "clip.mp4: https://drive.google.com/file/d/xyz/view\ninvoice.pdf"
+        );
     }
 
     #[test]

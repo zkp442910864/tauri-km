@@ -96,6 +96,11 @@ export interface CustomerMailSnapshot {
     created_at: number;
 }
 
+export interface MailAttachment {
+    name: string;
+    url?: string | null;
+}
+
 export interface MailFieldConflict {
     field: string;
     old_value: string;

@@ -1,9 +1,10 @@
 use super::config::now_ms;
 use super::export::ParsedImportXlsx;
 use super::types::{
-    normalize_email, normalize_optional, validate_record, CustomerMailRecord,
-    CustomerMailReplyQueueItem, CustomerMailSnapshot, MailFieldConflict, QueueImportResult,
-    QueueItemUpdateInput, TencentDocSyncRecord, UpsertInput, UpsertResult,
+    normalize_attachments, normalize_email, normalize_optional, parse_snapshot_attachments,
+    validate_record, CustomerMailRecord, CustomerMailReplyQueueItem, CustomerMailSnapshot,
+    MailFieldConflict, QueueImportResult, QueueItemUpdateInput, TencentDocSyncRecord,
+    UpsertInput, UpsertResult,
 };
 use sqlx::{sqlite::SqlitePoolOptions, Row, SqlitePool};
 use std::sync::OnceLock;
@@ -192,9 +193,12 @@ async fn save_snapshot_if_present(
     input: &UpsertInput,
     now: i64,
 ) -> Result<(), String> {
-    let Some(body) = normalize_optional(input.snapshot_body.as_deref()) else {
+    let attachments = normalize_attachments(input.snapshot_attachments.as_deref());
+    let body_opt = normalize_optional(input.snapshot_body.as_deref());
+    if body_opt.is_none() && attachments.is_empty() {
         return Ok(());
-    };
+    }
+    let body = body_opt.unwrap_or_default();
     let subject = normalize_optional(input.snapshot_subject.as_deref())
         .or_else(|| record.source_subject.clone());
     let sender = normalize_optional(input.snapshot_sender.as_deref());
@@ -208,10 +212,11 @@ async fn save_snapshot_if_present(
         "address": record.address,
         "summary": record.summary,
         "source_subject": record.source_subject,
+        "attachments": attachments,
     })
     .to_string();
     let latest = sqlx::query(
-        "SELECT id, subject, body, json_extract(extracted_json, '$.mail_url') AS mail_url FROM customer_mail_snapshots WHERE record_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+        "SELECT id, subject, body, extracted_json FROM customer_mail_snapshots WHERE record_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
     )
     .bind(record.id)
     .fetch_optional(db)
@@ -221,7 +226,16 @@ async fn save_snapshot_if_present(
         let prev_id: i64 = row.get("id");
         let prev_subject: Option<String> = row.get("subject");
         let prev_body: String = row.get("body");
-        if prev_subject == subject && prev_body == body && row.get::<Option<String>, _>("mail_url").as_deref() == mail_url {
+        let prev_extracted_json: String = row.get("extracted_json");
+        let prev_mail_url = serde_json::from_str::<serde_json::Value>(&prev_extracted_json)
+            .ok()
+            .and_then(|value| value.get("mail_url").and_then(|item| item.as_str()).map(|s| s.to_string()));
+        let prev_attachments = parse_snapshot_attachments(&prev_extracted_json);
+        if prev_subject == subject
+            && prev_body == body
+            && prev_mail_url.as_deref() == mail_url
+            && prev_attachments == attachments
+        {
             sqlx::query("UPDATE customer_mail_snapshots SET sender = ?, extracted_json = ?, created_at = ? WHERE id = ?")
                 .bind(&sender)
                 .bind(&extracted_json)
@@ -1297,6 +1311,64 @@ mod tests {
         }).await.expect("second mail upsert");
         let snaps3 = query_snapshots_in_pool(&pool, first.record.id, Some("acc")).await.expect("query snaps3");
         assert_eq!(snaps3.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn upsert_saves_and_deduplicates_snapshot_attachments() {
+        use super::super::types::MailAttachment;
+
+        let pool = test_pool().await;
+        let drive_url = "https://drive.google.com/file/d/1OsXzzVRxhqbgS8f7/view".to_string();
+        let first = upsert_in_pool(&pool, "acc", UpsertInput {
+            customer_email: "attach@example.com".into(),
+            summary: "附带视频说明".into(),
+            snapshot_subject: Some("Video attached".into()),
+            snapshot_body: Some("Please check the video.".into()),
+            snapshot_attachments: Some(vec![
+                MailAttachment {
+                    name: " 1000002069.mp4 ".into(),
+                    url: Some(drive_url.clone()),
+                },
+                MailAttachment {
+                    name: "bad.js".into(),
+                    url: Some("javascript:alert(1)".into()),
+                },
+            ]),
+            ..Default::default()
+        }).await.expect("first upsert");
+
+        let snaps1 = query_snapshots_in_pool(&pool, first.record.id, Some("acc")).await.unwrap();
+        assert_eq!(snaps1.len(), 1);
+        let parsed1 = parse_snapshot_attachments(&snaps1[0].extracted_json);
+        assert_eq!(parsed1, vec![
+            MailAttachment { name: "1000002069.mp4".into(), url: Some(drive_url.clone()) },
+            MailAttachment { name: "bad.js".into(), url: None },
+        ]);
+
+        let _ = upsert_in_pool(&pool, "acc", UpsertInput {
+            customer_email: "attach@example.com".into(),
+            summary: "补充备注".into(),
+            snapshot_subject: Some("Video attached".into()),
+            snapshot_body: Some("Please check the video.".into()),
+            snapshot_attachments: Some(vec![
+                MailAttachment { name: "1000002069.mp4".into(), url: Some(drive_url.clone()) },
+                MailAttachment { name: "bad.js".into(), url: None },
+            ]),
+            ..Default::default()
+        }).await.expect("duplicate attachments upsert");
+        assert_eq!(query_snapshots_in_pool(&pool, first.record.id, Some("acc")).await.unwrap().len(), 1);
+
+        let _ = upsert_in_pool(&pool, "acc", UpsertInput {
+            customer_email: "attach@example.com".into(),
+            summary: "补发另一份附件".into(),
+            snapshot_subject: Some("Video attached".into()),
+            snapshot_body: Some("Please check the video.".into()),
+            snapshot_attachments: Some(vec![
+                MailAttachment { name: "second.mp4".into(), url: Some("https://drive.google.com/file/d/2/view".into()) },
+            ]),
+            ..Default::default()
+        }).await.expect("different attachments upsert");
+        assert_eq!(query_snapshots_in_pool(&pool, first.record.id, Some("acc")).await.unwrap().len(), 2);
     }
 
     #[tokio::test]

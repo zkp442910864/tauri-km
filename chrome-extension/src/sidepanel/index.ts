@@ -3,6 +3,7 @@ import type {
     BridgeStatus,
     CustomerMailRecord,
     CustomerMailReplyQueueItem,
+    MailAttachment,
     MailBridgeContext,
     MailFieldConflict,
     UpsertResult
@@ -48,7 +49,7 @@ const state = {
     bridge_ok: null as boolean | null,
     context: null as MailBridgeContext | null,
     mail: null as MailContext | null,
-    extracted: null as { body: string; subject: string; sender: string; url?: string } | null,
+    extracted: null as { body: string; subject: string; sender: string; url?: string; attachments: MailAttachment[] } | null,
     records: [] as CustomerMailRecord[],
     queue: [] as CustomerMailReplyQueueItem[],
     queue_show_sent: false,
@@ -261,6 +262,17 @@ const extract_input = (key: keyof typeof state.extract_form, label: string, plac
     `<label class="field"><span>${label}</span><input data-field="${key}" placeholder="${escape_html(placeholder)}" value="${escape_html(String(state.extract_form[key]))}"></label>`;
 
 const render_extract = () => {
+    const attachments = state.extracted?.attachments ?? state.mail?.attachments ?? [];
+    const attachments_html = attachments.length ? `
+        <div class="field" style="margin-bottom:8px">
+            <span style="display:block;font-size:11px;color:#4b5563;margin-bottom:4px;font-weight:500">附件（随快照入库 ${attachments.length} 个）</span>
+            <div class="attachment-list">
+                ${attachments.map((item) => item.url
+        ? `<a class="attachment-item" href="${escape_html(item.url)}" target="_blank" rel="noopener noreferrer" title="${escape_html(item.url)}">${escape_html(item.name || item.url)}</a>`
+        : `<span class="attachment-item">${escape_html(item.name)}</span>`).join('')}
+            </div>
+        </div>
+    ` : '';
     const conflicts_html = state.conflicts.length ? `
         <div class="banner warn mt-8">
             <div class="grow">
@@ -294,6 +306,7 @@ const render_extract = () => {
         ${extract_input('address', '收货地址', '选填')}
         <label class="field"><span>客户摘要 *</span><textarea data-field="summary" placeholder="简要记录客户问题、诉求与处理状态">${escape_html(state.extract_form.summary)}</textarea></label>
         ${extract_input('source_subject', '来源邮件主题', '自动识别或手动填写')}
+        ${attachments_html}
         <label class="checkbox-row"><input type="checkbox" data-field="append_summary" ${state.extract_form.append_summary ? 'checked' : ''}> 追加到已有摘要（取消则覆盖）</label>
         <button style="width:100%" data-action="upsert" ${state.busy || !state.context ? 'disabled' : ''}>${state.busy === 'upsert' ? '写入中…' : '校验并入库'}</button>
         ${conflicts_html}
@@ -446,6 +459,7 @@ const mail_payload = () => ({
     subject: state.mail?.subject ?? '',
     customer_email: state.mail?.customer_email ?? '',
     body: state.manual_text || state.mail?.body || '',
+    attachments: state.mail?.attachments ?? [],
     is_contact_form: state.mail?.is_contact_form ?? false,
     note: state.reply_note,
     instruction: state.optimize_instruction,
@@ -465,6 +479,7 @@ const run_ai_extract = async (only_fill_empty = false) => {
         subject: payload.subject,
         sender: latest?.sender ?? '',
         url: state.manual_text ? undefined : latest?.mail_url,
+        attachments: latest?.attachments ?? [],
     };
     const result = await call_bridge<Record<string, unknown>>('/api/ai/extract', { body: payload, });
     if (!result.ok) throw new Error(result.error);
@@ -850,6 +865,7 @@ const run_action = async (action: string, queue_id?: number) => {
                 ...mail_payload(),
                 sender: latest?.sender ?? '',
                 url: state.manual_text ? undefined : latest?.mail_url,
+                attachments: latest?.attachments ?? [],
             };
             const result = await call_bridge<UpsertResult>('/api/records/upsert', {
                 body: {
@@ -860,6 +876,7 @@ const run_action = async (action: string, queue_id?: number) => {
                     snapshot_sender: mail_snapshot.sender,
                     snapshot_url: mail_snapshot.url,
                     snapshot_body: mail_snapshot.body,
+                    snapshot_attachments: mail_snapshot.attachments,
                 },
             });
             if (!result.ok) throw new Error(result.error);
