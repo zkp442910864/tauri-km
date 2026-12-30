@@ -205,7 +205,7 @@ const MailAssistant = () => {
     };
 
     return (
-        <div className="p-16 un-bg-gray-50 un-min-h-100vh">
+        <div className="p-16 un-bg-gray-50">
             {contextHolder}
             <div className="un-max-w-1160px un-mx-auto">
                 <div className="un-flex un-items-center un-justify-between un-flex-wrap un-gap-12px m-b-12 p-x-16 p-y-12 un-bg-white un-rounded-10px un-border un-border-solid un-border-gray-200">
@@ -270,7 +270,7 @@ const MailAssistant = () => {
                         },
                         {
                             key: 'queue',
-                            label: `待发队列 (${state.queue.filter((item) => item.status !== 'sent').length})`,
+                            label: `待发队列 (${state.queue.filter((item) => item.status !== 'sent' && item.status !== 'no_reply').length})`,
                             children: <ReplyQueuePanel
                                 items={state.queue}
                                 loading={state.queue_loading}

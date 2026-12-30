@@ -653,7 +653,7 @@ async fn import_queue_rows_in_pool(db: &SqlitePool, parsed: ParsedImportXlsx) ->
         if let Some(existing_row) = existing {
             let queue_id: i64 = existing_row.get("id");
             sqlx::query(
-                "UPDATE customer_mail_reply_queue SET customer_email = ?, customer_name = ?, order_no = ?, source_subject = ?, summary = ?, suggested_action = ?, mail_url = ?, status = 'pending', error_message = NULL, updated_at = ? WHERE id = ?",
+                "UPDATE customer_mail_reply_queue SET customer_email = ?, customer_name = ?, order_no = ?, source_subject = ?, summary = ?, suggested_action = ?, mail_url = ?, status = CASE WHEN status = 'no_reply' THEN status ELSE 'pending' END, error_message = NULL, updated_at = ? WHERE id = ?",
             )
             .bind(&record.customer_email)
             .bind(&record.customer_name)
@@ -721,7 +721,7 @@ async fn query_queue_in_pool(
     let mut sql = "SELECT * FROM customer_mail_reply_queue WHERE 1 = 1".to_string();
     let mut args: Vec<String> = Vec::new();
     if let Some(acc) = account_id {
-        sql.push_str(" AND account_id = ?");
+        sql.push_str(" AND account_id = ? AND status != 'no_reply'");
         args.push(acc.to_string());
     }
     if let Some(st) = normalize_optional(status) {
@@ -817,7 +817,7 @@ async fn update_queue_item_in_pool(
         item.reply_zh = zh;
     }
     if let Some(status) = input.status {
-        let valid = matches!(status.as_str(), "pending" | "draft" | "ready" | "sent" | "failed");
+        let valid = matches!(status.as_str(), "pending" | "draft" | "ready" | "sent" | "failed" | "no_reply");
         if !valid {
             return Err("无效的队列状态".to_string());
         }
@@ -1453,6 +1453,16 @@ mod tests {
 
         assert!(first.items[0].mail_url.as_deref().unwrap().ends_with("locateMailId=test"));
         let queue_id = first.items[0].id;
+        let skipped = update_queue_item_in_pool(&pool, None, QueueItemUpdateInput {
+            id: queue_id,
+            suggested_action: None,
+            reply_text: None,
+            reply_zh: None,
+            status: Some("no_reply".into()),
+        }).await.expect("skip reply");
+        assert_eq!(skipped.status, "no_reply");
+        assert!(skipped.sent_at.is_none());
+
         let updated_item = update_queue_item_in_pool(&pool, Some("acc"), QueueItemUpdateInput {
             id: queue_id,
             suggested_action: None,

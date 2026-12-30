@@ -137,6 +137,9 @@ pub async fn mail_queue_generate(
         let Some(item) = db::get_queue_item(id).await? else {
             continue;
         };
+        if item.status == "no_reply" {
+            continue;
+        }
         let account_prompt = cfg
             .accounts
             .iter()

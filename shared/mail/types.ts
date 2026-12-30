@@ -131,7 +131,7 @@ export interface MailBridgeContext {
     selectors: Record<string, string>;
 }
 
-export type ReplyQueueStatus = 'pending' | 'draft' | 'ready' | 'sent' | 'failed';
+export type ReplyQueueStatus = 'no_reply' | 'pending' | 'draft' | 'ready' | 'sent' | 'failed';
 
 export interface CustomerMailReplyQueueItem {
     mail_url?: string | null;

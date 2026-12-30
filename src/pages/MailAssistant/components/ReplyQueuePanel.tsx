@@ -15,6 +15,7 @@ interface ReplyQueuePanelProps {
 }
 
 const STATUS_META: Record<ReplyQueueStatus, { label: string; color: string }> = {
+    no_reply: { label: '不需回复', color: 'default', },
     pending: { label: '待生成', color: 'default', },
     draft: { label: '草稿待审', color: 'processing', },
     ready: { label: '待发送', color: 'gold', },
@@ -130,6 +131,20 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
         }
     };
 
+    const toggle_reply = async (item: CustomerMailReplyQueueItem) => {
+        const status = item.status === 'no_reply'
+            ? item.reply_text.trim() ? 'draft' : 'pending'
+            : 'no_reply';
+        try {
+            await api.run_logged('更新回复状态', () => api.update_queue_item({ id: item.id, status, }));
+            await onRefresh();
+            onNotify(`已标记为${STATUS_META[status].label}`);
+        }
+        catch (error) {
+            onNotify(String(error), true);
+        }
+    };
+
     const remove_item = async (id: number) => {
         try {
             await api.run_logged('删除待发记录', () => api.delete_queue_item(id));
@@ -144,7 +159,7 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
     const columns = [
         {
             title: '客户 / 订单号',
-            width: 220,
+            width: '19%',
             render: (_: unknown, item: CustomerMailReplyQueueItem) =>
                 <div>
                     <div className="un-font-medium">{item.customer_email}</div>
@@ -157,7 +172,7 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
         {
             title: '建议操作',
             dataIndex: 'suggested_action',
-            width: 220,
+            width: '19%',
             render: (value: string) =>
                 <div className="un-px-8px un-py-4px un-rounded-4px un-text-13px" style={{ backgroundColor: '#f5c6c4', color: '#000000', }}>
                     {value}
@@ -184,7 +199,7 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
         {
             title: '状态',
             dataIndex: 'status',
-            width: 100,
+            width: 92,
             render: (value: ReplyQueueStatus) => {
                 const meta = STATUS_META[value] ?? { label: value, color: 'default', };
                 return <Tag color={meta.color}>{meta.label}</Tag>;
@@ -193,43 +208,49 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
         {
             title: '更新时间',
             dataIndex: 'updated_at',
-            width: 155,
+            width: 116,
             render: (value: number) => dayjs(value).format('YYYY-MM-DD HH:mm:ss'),
         },
         {
             title: '操作',
-            width: 220,
-            fixed: 'right' as const,
+            width: '25%',
             render: (_: unknown, item: CustomerMailReplyQueueItem) => {
                 const busy = state.generating_ids.has(item.id) || state.batch_generating;
                 return (
-                    <Space size={4}>
-                        <Button
-                            type="link"
-                            size="small"
-                            loading={state.generating_ids.has(item.id)}
-                            disabled={busy}
-                            onClick={() => void generate_items([item.id,], false)}
-                        >
-                            {item.reply_text ? '重写' : '生成'}
-                        </Button>
-                        <Button
-                            type="link"
-                            size="small"
-                            onClick={() => {
-                                state.editing = { ...item, };
-                                void update({});
-                            }}
-                        >
-                            审阅
-                        </Button>
-                        {item.status === 'draft' && item.reply_text.trim() &&
+                    <Space size={0} wrap>
+                        {item.status !== 'no_reply' && <>
                             <Button
                                 type="link"
                                 size="small"
-                                onClick={() => void mark_ready([item.id,])}
+                                loading={state.generating_ids.has(item.id)}
+                                disabled={busy}
+                                onClick={() => void generate_items([item.id,], false)}
                             >
-                                标记待发
+                                {item.reply_text ? '重写' : '生成'}
+                            </Button>
+                            <Button
+                                type="link"
+                                size="small"
+                                onClick={() => {
+                                    state.editing = { ...item, };
+                                    void update({});
+                                }}
+                            >
+                                审阅
+                            </Button>
+                            {item.status === 'draft' && item.reply_text.trim() &&
+                                <Button
+                                    type="link"
+                                    size="small"
+                                    onClick={() => void mark_ready([item.id,])}
+                                >
+                                    标记待发
+                                </Button>
+                            }
+                        </>}
+                        {item.status !== 'sent' &&
+                            <Button type="link" size="small" disabled={busy || state.batch_marking} onClick={() => void toggle_reply(item)}>
+                                {item.status === 'no_reply' ? '恢复回复' : '不需回复'}
                             </Button>
                         }
                         <Popconfirm title="确认从待发队列删除?" onConfirm={() => void remove_item(item.id)}>
@@ -286,6 +307,7 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
                         { label: `草稿待审 (${items.filter((i) => i.status === 'draft').length})`, value: 'draft', },
                         { label: `待发送 (${items.filter((i) => i.status === 'ready').length})`, value: 'ready', },
                         { label: `已发送 (${items.filter((i) => i.status === 'sent').length})`, value: 'sent', },
+                        { label: `不需回复 (${items.filter((i) => i.status === 'no_reply').length})`, value: 'no_reply', },
                         { label: `失败 (${items.filter((i) => i.status === 'failed').length})`, value: 'failed', },
                     ]}
                 />
@@ -296,13 +318,15 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
                 loading={loading}
                 dataSource={filtered_items}
                 columns={columns}
-                scroll={{ x: 1040, y: 440, }}
-                pagination={{ pageSize: 20, }}
+                tableLayout="fixed"
+                className="un-break-words"
+                pagination={{ pageSize: 20, hideOnSinglePage: true, }}
             />
             <Modal
                 title={state.editing ? `审阅回复 · ${state.editing.customer_email}` : '审阅回复'}
                 open={Boolean(state.editing)}
-                width={720}
+                width={1080}
+                centered
                 onCancel={() => {
                     state.editing = null;
                     void update({});
@@ -350,7 +374,7 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
                         </Form.Item>
                         <Form.Item label="建议操作（来自 Excel）">
                             <Input.TextArea
-                                rows={2}
+                                rows={8}
                                 value={state.editing.suggested_action}
                                 onChange={(e) => {
                                     if (state.editing) {
@@ -360,31 +384,33 @@ export const ReplyQueuePanel = ({ items, loading, onRefresh, onImportExcel, onOp
                                 }}
                             />
                         </Form.Item>
-                        <Form.Item label="回复正文（将填入客户邮箱）">
-                            <Input.TextArea
-                                rows={7}
-                                value={state.editing.reply_text}
-                                placeholder="点击下方「重新生成 AI 草稿」或手动编写回复正文"
-                                onChange={(e) => {
-                                    if (state.editing) {
-                                        state.editing.reply_text = e.target.value;
-                                        void update({});
-                                    }
-                                }}
-                            />
-                        </Form.Item>
-                        <Form.Item label="中文对照（核对用）">
-                            <Input.TextArea
-                                rows={4}
-                                value={state.editing.reply_zh}
-                                onChange={(e) => {
-                                    if (state.editing) {
-                                        state.editing.reply_zh = e.target.value;
-                                        void update({});
-                                    }
-                                }}
-                            />
-                        </Form.Item>
+                        <div className="un-grid un-grid-cols-1 md:un-grid-cols-2 un-gap-x-16px">
+                            <Form.Item label="回复正文（将填入客户邮箱）">
+                                <Input.TextArea
+                                    rows={8}
+                                    value={state.editing.reply_text}
+                                    placeholder="点击下方「重新生成 AI 草稿」或手动编写回复正文"
+                                    onChange={(e) => {
+                                        if (state.editing) {
+                                            state.editing.reply_text = e.target.value;
+                                            void update({});
+                                        }
+                                    }}
+                                />
+                            </Form.Item>
+                            <Form.Item label="中文对照（核对用）">
+                                <Input.TextArea
+                                    rows={8}
+                                    value={state.editing.reply_zh}
+                                    onChange={(e) => {
+                                        if (state.editing) {
+                                            state.editing.reply_zh = e.target.value;
+                                            void update({});
+                                        }
+                                    }}
+                                />
+                            </Form.Item>
+                        </div>
                     </Form>
                 }
             </Modal>
