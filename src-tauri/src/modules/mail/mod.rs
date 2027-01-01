@@ -308,13 +308,21 @@ pub async fn mail_tencent_docs_sync_list() -> Result<Vec<types::TencentDocSyncRe
     db::list_tencent_doc_syncs().await
 }
 
+#[derive(serde::Serialize)]
+pub struct ExportDayResult {
+    #[serde(flatten)]
+    record: types::TencentDocSyncRecord,
+    directory_updated: usize,
+    directory_warning: Option<String>,
+}
+
 #[command(rename_all = "snake_case")]
 pub async fn mail_tencent_docs_export_day(
     app: AppHandle,
     date_key: String,
     replace_file_id: Option<String>,
     tz_offset_minutes: Option<i32>,
-) -> Result<types::TencentDocSyncRecord, String> {
+) -> Result<ExportDayResult, String> {
     static EXPORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = EXPORT.try_lock().map_err(|_| "正在导出，请稍后再试")?;
     let normalized_date = date_key.trim().to_string();
@@ -332,7 +340,8 @@ pub async fn mail_tencent_docs_export_day(
     let record_ids: Vec<i64> = records.iter().map(|item| item.id).collect();
     let snapshots = db::query_snapshots_for_records(&record_ids).await?;
     let cfg = config::get_config()?;
-    let links = tencent_docs::ledger_links(&cfg.tencent_docs, &normalized_date).await?;
+    let directory = tencent_docs::ledger_links(&cfg.tencent_docs, &normalized_date).await?;
+    let links = directory.links.clone();
     let bytes = tokio::task::spawn_blocking(move || export::build_linked_xlsx(&records, &snapshots, offset, &links))
         .await
         .map_err(|err| format!("生成当天 Excel 任务失败: {}", err))??;
@@ -353,7 +362,8 @@ pub async fn mail_tencent_docs_export_day(
         tencent_docs::archive_previous(&cfg.tencent_docs, &previous, &saved.file_id, &normalized_date)
             .await.map_err(|err| format!("新台账已导出并关联，旧表归档未确认，请勿重复导出。{err}"))?;
     }
-    Ok(saved)
+    let (directory_updated, directory_warning) = directory.refresh(&cfg.tencent_docs, &saved).await;
+    Ok(ExportDayResult { record: saved, directory_updated, directory_warning })
 }
 
 #[command(rename_all = "snake_case")]

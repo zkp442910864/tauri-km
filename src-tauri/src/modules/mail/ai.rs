@@ -140,11 +140,18 @@ pub fn extract_json_block(text: &str) -> Option<Value> {
 }
 
 pub async fn chat_json(system_prompt: &str, user_payload: &Value) -> Result<Value, String> {
+    chat_with_images(system_prompt, user_payload, &[]).await
+}
+
+pub async fn chat_with_images(system_prompt: &str, user_payload: &Value, images: &[Value]) -> Result<Value, String> {
     let config = get_config()?.ai;
     if config.base_url.trim().is_empty() || config.model.trim().is_empty() {
         return Err("请先设置 AI 服务地址和模型名称".into());
     }
-    let body = build_body(&config, system_prompt, user_payload);
+    let mut body = build_body(&config, system_prompt, user_payload);
+    if !images.is_empty() {
+        body["messages"][1]["content"] = vision_content(user_payload, images)?;
+    }
     let mut last_error = String::new();
     for attempt in 0..2 {
         match request_chat(&config, &body).await {
@@ -161,6 +168,22 @@ pub async fn chat_json(system_prompt: &str, user_payload: &Value) -> Result<Valu
         }
     }
     Err(last_error)
+}
+
+fn vision_content(payload: &Value, images: &[Value]) -> Result<Value, String> {
+    if images.len() > 4 {
+        return Err("一次最多解析 4 张图片".into());
+    }
+    let mut parts = vec![serde_json::json!({"type":"text","text":payload.to_string()})];
+    for image in images {
+        let url = image.as_str().unwrap_or_default();
+        let data = url.strip_prefix("data:image/jpeg;base64,").unwrap_or_default();
+        if data.is_empty() || !data.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) {
+            return Err("附件图片格式无效".into());
+        }
+        parts.push(serde_json::json!({"type":"image_url","image_url":{"url":url}}));
+    }
+    Ok(Value::Array(parts))
 }
 
 fn build_body(config: &MailAiConfig, system_prompt: &str, user_payload: &Value) -> Value {
@@ -308,6 +331,15 @@ mod tests {
         config.api_key = "sample".into();
         assert_eq!(list_models(&config).await.unwrap(), ["abc", "private"]);
         server.abort();
+    }
+
+    #[test]
+    fn vision_accepts_only_bounded_inline_images() {
+        let img = Value::String("data:image/jpeg;base64,/9j/".into());
+        let parts = super::vision_content(&Value::Null, &[img.clone(), img.clone()]).unwrap();
+        assert_eq!(parts[2]["image_url"]["url"], img);
+        assert!(super::vision_content(&Value::Null, &[Value::String("https://example.com".into())]).is_err());
+        assert!(super::vision_content(&Value::Null, &vec![img; 5]).is_err());
     }
 
     #[test]

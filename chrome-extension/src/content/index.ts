@@ -1,4 +1,4 @@
-import { AliyunMailAdapter } from '../shared/adapter';
+import { AliyunMailAdapter, read_attachment_images } from '../shared/adapter';
 
 const adapter = new AliyunMailAdapter();
 const AUTO_LOGIN_KEY = 'mail_assistant_auto_login_attempted';
@@ -135,6 +135,10 @@ void try_auto_login();
 chrome.runtime.onMessage.addListener((message: {type: string, payload?: unknown}, _sender, sendResponse) => {
     if (window.top !== window) {
         return false;
+    }
+    if (message.type === 'mail-read-images') {
+        void read_attachment_images(String(message.payload ?? '')).then(sendResponse, () => sendResponse(null));
+        return true;
     }
     if (message.type === 'mail-read-context') {
         const payload = (message.payload ?? {}) as {

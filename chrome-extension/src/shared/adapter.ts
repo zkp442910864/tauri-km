@@ -141,6 +141,50 @@ const extract_chips_from_root = (root: Document | Element, list: MailAttachment[
     });
 };
 
+const preview_cards = () => Array.from(document.querySelectorAll<HTMLElement>(
+    '[data-testid="mail-detail-card-v2-container"] [role="button"]:is([aria-label="预览"], [aria-label="Preview"])'
+)).filter(is_visible);
+
+const preview_name = (card: HTMLElement) => card.innerText.trim().split('\n')[0].trim();
+
+export const read_attachment_images = async (expected_url: string) => {
+    const images: string[] = [];
+    const cards = preview_cards().filter((card) => /\.(png|jpe?g|webp)$/i.test(preview_name(card)));
+    if (!expected_url || expected_url !== active_mail_url()) throw new Error('邮件已切换');
+    for (const card of cards.slice(0, 4)) {
+        const img = card.querySelector('img');
+        if (!img) continue;
+        const url = new URL(img.src, location.href);
+        if (url.origin !== location.origin || url.pathname !== '/attachment/downloadex') continue;
+        try {
+            img.loading = 'eager';
+            await Promise.race([img.decode(), sleep(3000)]);
+            if (!img.complete || Math.max(img.naturalWidth, img.naturalHeight) < 128 || img.src !== url.href) continue;
+            const canvas = document.createElement('canvas');
+            const scale = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+            canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) continue;
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            for (const quality of [0.88, 0.7, 0.5,]) {
+                const data = canvas.toDataURL('image/jpeg', quality);
+                if (data.length <= 400000 && data.startsWith('data:image/jpeg;base64,')) {
+                    images.push(data);
+                    break;
+                }
+            }
+        }
+        catch {
+            continue;
+        }
+    }
+    if (expected_url !== active_mail_url()) throw new Error('邮件已切换');
+    return { images, total: cards.length, };
+};
+
 const extract_attachments = (selectors: Record<string, string>): MailAttachment[] => {
     const list: MailAttachment[] = [];
     const body_selector = selectors.body || default_selectors.body;
@@ -161,6 +205,9 @@ const extract_attachments = (selectors: Record<string, string>): MailAttachment[
         }
     }
 
+    for (const card of preview_cards()) {
+        add_attachment(list, preview_name(card));
+    }
     const attachment_selector = selectors.attachments || default_selectors.attachments;
     const attachment_nodes = Array.from(document.querySelectorAll<HTMLElement>(attachment_selector))
         .filter((el) => is_visible(el) && !el.closest('iframe') && !el.matches('button, [role="button"], [data-testid*="download"], [data-testid*="preview"]'));

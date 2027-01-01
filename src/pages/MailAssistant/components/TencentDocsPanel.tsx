@@ -76,7 +76,8 @@ export const TencentDocsPanel = ({
                 return api.export_tencent_doc_day(selected_date_key, existing_for_date?.file_id);
             });
             await onRefreshSyncs();
-            onNotify(`已导出 ${record.date_key} 共 ${record.record_count} 条记录到腾讯文档`);
+            const message = `已导出 ${record.date_key} 共 ${record.record_count} 条记录，已更新 ${record.directory_updated} 份历史台账目录`;
+            onNotify(record.directory_warning ? `${message}。${record.directory_warning}` : message, Boolean(record.directory_warning));
         }
         catch (error) {
             onNotify(String(error), true);
@@ -218,7 +219,7 @@ export const TencentDocsPanel = ({
             }
         >
             <Typography.Paragraph type="secondary">
-                按台账最后更新时间统计，每天保留一条同步记录。重新导出需确认覆盖，回导时读取最新文档。
+                按台账最后更新时间统计，每天保留一条同步记录。导出后自动更新同文件夹历史台账的「台账目录」。重新导出需确认覆盖，回导时读取最新文档。
             </Typography.Paragraph>
             <Space wrap className="m-b-12">
                 <Tag color={count ? 'blue' : 'default'}>

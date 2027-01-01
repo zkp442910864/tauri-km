@@ -265,7 +265,7 @@ const render_extract = () => {
     const attachments = state.extracted?.attachments ?? state.mail?.attachments ?? [];
     const attachments_html = attachments.length ? `
         <div class="field" style="margin-bottom:8px">
-            <span style="display:block;font-size:11px;color:#4b5563;margin-bottom:4px;font-weight:500">附件（随快照入库 ${attachments.length} 个）</span>
+            <span style="display:block;font-size:11px;color:#4b5563;margin-bottom:4px;font-weight:500">附件（${attachments.length} 个）· AI 自动摘录会将最多 4 张可读图片发送给当前模型，快照仅保存附件信息</span>
             <div class="attachment-list">
                 ${attachments.map((item) => item.url
         ? `<a class="attachment-item" href="${escape_html(item.url)}" target="_blank" rel="noopener noreferrer" title="${escape_html(item.url)}">${escape_html(item.name || item.url)}</a>`
@@ -467,11 +467,17 @@ const mail_payload = () => ({
 
 const run_ai_extract = async (only_fill_empty = false) => {
     const latest = await fetch_mail_from_tab();
+    if (!state.manual_text && !latest) throw new Error('未读取到当前邮件，请刷新邮箱重试');
     if (latest) {
         state.mail = latest;
     }
     const payload = mail_payload();
-    if (!payload.body.trim()) {
+    const tab = await current_tab();
+    const batch = !state.manual_text && latest?.mail_url && tab?.id !== undefined
+        ? await chrome.tabs.sendMessage(tab.id, { type: 'mail-read-images', payload: latest.mail_url, }) as { images: string[]; total: number } | null
+        : { images: [], total: 0, };
+    if (!batch) throw new Error('无法核对附件所属邮件，请刷新邮箱重试');
+    if (!payload.body.trim() && !batch.images.length) {
         throw new Error('未读取到邮件正文，无法自动摘录');
     }
     const source = {
@@ -481,8 +487,11 @@ const run_ai_extract = async (only_fill_empty = false) => {
         url: state.manual_text ? undefined : latest?.mail_url,
         attachments: latest?.attachments ?? [],
     };
-    const result = await call_bridge<Record<string, unknown>>('/api/ai/extract', { body: payload, });
+    const result = await call_bridge<Record<string, unknown>>('/api/ai/extract', { body: { ...payload, attachment_images: batch.images, }, });
     if (!result.ok) throw new Error(result.error);
+    if (source.url && (await fetch_mail_from_tab())?.mail_url !== source.url) {
+        throw new Error('邮件已切换，请重新摘录');
+    }
     state.extracted = source;
     const form = state.extract_form as unknown as Record<string, string>;
     Object.entries(result.data ?? {}).forEach(([key, value]) => {
@@ -497,6 +506,9 @@ const run_ai_extract = async (only_fill_empty = false) => {
             }
         }
     });
+    if (typeof result.data?.attachment_warning === 'string') return result.data.attachment_warning;
+    if (batch.total > batch.images.length) return `图片已读取 ${batch.images.length}/${batch.total}，请手动核对其余附件`;
+    return '';
 };
 
 const bind_events = () => {
@@ -840,10 +852,10 @@ const run_action = async (action: string, queue_id?: number) => {
     }
     if (action === 'ai-extract') {
         await with_busy('ai-extract', async () => {
-            await run_ai_extract(false);
+            const warning = await run_ai_extract(false);
             state.conflicts = [];
             state.overwrite_fields = [];
-            set_notice('ok', 'AI 摘录完成，请核对表单后写入台账');
+            set_notice(warning ? 'warn' : 'ok', warning || 'AI 摘录完成，请核对表单后写入台账');
         });
         return;
     }
@@ -854,7 +866,15 @@ const run_action = async (action: string, queue_id?: number) => {
                 state.mail = latest;
             }
             if (!state.extract_form.summary.trim() && mail_payload().body.trim()) {
-                await run_ai_extract(true);
+                if (!state.manual_text && latest?.attachments.length) {
+                    set_notice('warn', '此邮件有附件，请先点击「AI 自动摘录」并核对结果');
+                    return;
+                }
+                const warning = await run_ai_extract(true);
+                if (warning) {
+                    set_notice('warn', warning);
+                    return;
+                }
             }
             const input: MailRecordInput = state.extract_form;
             const validation = validate_mail_record(input);

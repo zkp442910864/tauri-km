@@ -6,7 +6,7 @@
     "build": {
         "frontendDist": "../build",
         "devUrl": "http://localhost:6001",
-        "beforeDevCommand": "pnpm dev",
+        "beforeDevCommand": "pnpm cft:fetch && pnpm dev",
         "beforeBuildCommand": "pnpm cft:fetch && pnpm ext:build && pnpm build"
     },
     "app": {

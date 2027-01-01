@@ -1,6 +1,8 @@
 use super::types::{TencentDocsConfig, TencentDocsTestResult};
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use serde_json::Value;
+
+mod directory;
 use std::time::Duration;
 
 const TENCENT_DOCS_BASE: &str = "https://docs.qq.com";
@@ -197,7 +199,13 @@ pub async fn archive_previous(cfg: &TencentDocsConfig, previous: &str, current: 
     Ok(())
 }
 
-pub async fn ledger_links(cfg: &TencentDocsConfig, date: &str) -> Result<Vec<(String, String)>, String> {
+pub struct Directory {
+    pub links: Vec<(String, String)>,
+    targets: Vec<(String, String)>,
+}
+
+pub async fn ledger_links(cfg: &TencentDocsConfig, date: &str) -> Result<Directory, String> {
+    let mut targets = Vec::new();
     let folder = effective_folder_id(cfg);
     let mut links = vec![(format!("客户台账_{date}（当前）"), "internal:'客户台账'!A1".to_owned())];
     let mut seen = std::collections::HashSet::new();
@@ -207,6 +215,7 @@ pub async fn ledger_links(cfg: &TencentDocsConfig, date: &str) -> Result<Vec<(St
         let Some(day) = title.strip_prefix("客户台账_") else { continue };
         if entry.kind == "sheet" && day != date && super::db::date_key_to_utc_range_ms(day, 0).is_ok()
             && seen.insert(day.to_owned()) {
+            targets.push((day.to_owned(), entry.id));
             links.push((title.to_owned(), url));
         }
     }
@@ -221,7 +230,7 @@ pub async fn ledger_links(cfg: &TencentDocsConfig, date: &str) -> Result<Vec<(St
     if let Some(url) = folder_url {
         links.insert(0, ("打开云端文件夹，查看最新台账".into(), url));
     }
-    Ok(links)
+    Ok(Directory { links, targets })
 }
 
 pub async fn test_connection(cfg: &TencentDocsConfig) -> Result<TencentDocsTestResult, String> {

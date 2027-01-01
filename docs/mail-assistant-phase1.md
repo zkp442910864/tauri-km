@@ -143,7 +143,7 @@ interface MailAssistantConfig {
 
 ### 4.4 CfT 集成与启动器
 - **打包与首次解压**：
-  - 新增 `cft.version` 与 `scripts/fetch-cft.mjs`，构建时从 Google 官方 `last-known-good-versions-with-downloads.json` 下载当前架构（arm64/x64）zip 至 `src-tauri/resources/cft/`（加入 `.gitignore`）。
+  - 开发启动和打包前执行 `pnpm cft:fetch`，按 `cft.version` 和当前架构复用资源或 debug/release 缓存，缺失时从 Google 官方下载指定版本并校验 ZIP。
   - `tauri.conf.json` 配置 `bundle.resources` 带上 `resources/cft/*.zip`。
   - 首次启动浏览器时，Rust 调用系统 `ditto -x -k` 解压至 `<app_data>/chrome-for-testing/<version>/`（保留符号链接且无 quarantine 隔离属性），并通过 `mail://cft-progress` 事件向桌面端推送进度。
 - **路径优先级**：1. 账号级 `chrome_path` → 2. 全局 `cft_path`（高级设置）→ 3. 应用内置解压的 CfT。识别出官方品牌 Chrome 时拒绝启动并提示。

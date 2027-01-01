@@ -323,7 +323,7 @@ pub fn build_linked_xlsx(
         let sheet = workbook.add_worksheet();
         sheet.set_name("台账目录").map_err(|err| err.to_string())?;
         sheet.set_column_width_pixels(0, 360).map_err(|err| err.to_string())?;
-        sheet.write_string_with_format(0, 0, "同目录台账（导出时）", &header_format)
+        sheet.write_string_with_format(0, 0, "同目录台账", &header_format)
             .map_err(|err| err.to_string())?;
         for (index, (title, url)) in links.iter().enumerate() {
             let row = index as u32 + 1;

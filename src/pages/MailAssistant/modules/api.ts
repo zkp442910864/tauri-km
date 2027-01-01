@@ -141,7 +141,7 @@ export const list_tencent_doc_syncs = () =>
 
 export const export_tencent_doc_day = (date_key: string, replace_file_id?: string) => {
     const tz_offset_minutes = -new Date().getTimezoneOffset();
-    return invoke<TencentDocSyncRecord>('mail_tencent_docs_export_day', {
+    return invoke<TencentDocSyncRecord & { directory_updated: number; directory_warning: string | null }>('mail_tencent_docs_export_day', {
         date_key,
         replace_file_id: replace_file_id ?? null,
         tz_offset_minutes,
